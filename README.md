@@ -183,7 +183,7 @@ cd secretfinder
 
 python -m pip install -r requirements.txt
 
-pwd     ## see in which directory you saved secretfinder
+pwd    
 
 cd
 
