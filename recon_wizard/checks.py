@@ -1,4 +1,4 @@
-"""
+﻿"""
 ReconWizard - Automated reconnaissance toolkit
 Copyright (C) 2025 Escape
 
@@ -48,21 +48,21 @@ def check_tool(tool_name):
     if tool_name == 'httpx':
         path = find_httpx()
         if path:
-            print(Fore.GREEN + f"✅ httpx (ProjectDiscovery): {path}")
+            print(Fore.GREEN + f"[OK] httpx (ProjectDiscovery): {path}")
             return True
-        print(Fore.RED + "❌ httpx - ProjectDiscovery version NOT FOUND "
+        print(Fore.RED + "httpx - ProjectDiscovery version NOT FOUND "
               "(Kali: sudo apt install httpx-toolkit, or go install ...httpx@latest)")
         return False
     tool_path = shutil.which(tool_name)
     if tool_path:
-        print(Fore.GREEN + f"✅ {tool_name}")
+        print(Fore.GREEN + f"[OK] {tool_name}")
         return True
     else:
-        print(Fore.RED + f"❌ {tool_name} - NOT FOUND")
+        print(Fore.RED + f"{tool_name} - NOT FOUND")
         return False
 
 def check_required_tools():
-    print(Fore.MAGENTA + Style.BRIGHT + "🔍 Step 1: Checking Required Tools")
+    print(Fore.MAGENTA + Style.BRIGHT + "Step 1: Checking Required Tools")
     print(Fore.MAGENTA + "-" * 70)
     
     required_tools = ['subfinder', 'httpx', 'waybackurls', 'uro', 'nuclei']
@@ -73,9 +73,9 @@ def check_required_tools():
             all_found = False
     
     if not all_found:
-        print("\n" + Fore.RED + Style.BRIGHT + "🛑 Missing tools detected. Please install them first.")
-        print(Fore.YELLOW + "💡 Installation guide: https://github.com/projectdiscovery")
+        print("\n" + Fore.RED + Style.BRIGHT + "Missing tools detected. Please install them first.")
+        print(Fore.YELLOW + "Installation guide: https://github.com/projectdiscovery")
         sys.exit(1)
     
     print(Fore.MAGENTA + "-" * 70)
-    print(Fore.GREEN + Style.BRIGHT + "✅ All tools are ready!\n")
+    print(Fore.GREEN + Style.BRIGHT + "All tools are ready!\n")

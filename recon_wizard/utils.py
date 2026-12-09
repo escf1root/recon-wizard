@@ -58,9 +58,9 @@ def print_author_banner():
     github = f"https://github.com/{author}"
     repo = "https://github.com/escf1root/recon-wizard"
     top_border = "╔════════════════════════════════════════════════════════╗"
-    line1 = f"║ ⚡ Author : {author:<32}           ║"
-    line2 = f"║ 🌐 GitHub : {github:<31}            ║"
-    line3 = f"║ 📦 Repo   : {repo:<31}  ║"
+    line1 = "║" + f" Author : {author}".ljust(56) + "║"
+    line2 = "║" + f" GitHub : {github}".ljust(56) + "║"
+    line3 = "║" + f" Repo   : {repo}".ljust(56) + "║"
     bot_border = "╚════════════════════════════════════════════════════════╝"
 
     print(Fore.BLUE + top_border)

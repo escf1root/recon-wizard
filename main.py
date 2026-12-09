@@ -101,13 +101,13 @@ def main():
         try:
             raw_target, steps, args.profile = interactive_menu()
         except (KeyboardInterrupt, EOFError):
-            print("\n" + Fore.YELLOW + "⚠️  Cancelled")
+            print("\n" + Fore.YELLOW + " Cancelled")
             sys.exit(0)
     args.target = normalize_target(raw_target)
 
     
     if not is_valid_domain(args.target):
-        error_msg = f"❌ Invalid domain format: {args.target}"
+        error_msg = f"Invalid domain format: {args.target}"
         print(Fore.RED + error_msg)
         logging.error(error_msg)
         sys.exit(1)
@@ -127,20 +127,20 @@ def main():
             try:
                 os.makedirs(output_dir)
                 logging.info(f"Created output directory: {output_dir}")
-                print(Fore.GREEN + f"✅ Created directory: {output_dir}")
+                print(Fore.GREEN + f"Created directory: {output_dir}")
             except PermissionError:
-                error_msg = f"❌ Permission denied: Cannot create directory '{output_dir}'. Check path and permissions (e.g., use './{output_dir}' instead of '/{output_dir}' if not using sudo)."
+                error_msg = f"Permission denied: Cannot create directory '{output_dir}'. Check path and permissions (e.g., use './{output_dir}' instead of '/{output_dir}' if not using sudo)."
                 print(Fore.RED + error_msg)
                 logging.critical(error_msg)
                 sys.exit(1)
             except Exception as e:
-                error_msg = f"❌ Failed to create directory '{output_dir}': {e}"
+                error_msg = f"Failed to create directory '{output_dir}': {e}"
                 print(Fore.RED + error_msg)
                 logging.critical(error_msg)
                 sys.exit(1)
         else:
             logging.info(f"Using existing output directory: {output_dir}")
-            print(Fore.GREEN + f"✅ Using existing directory: {output_dir}")
+            print(Fore.GREEN + f"Using existing directory: {output_dir}")
 
         
         secretfinder_path_arg = args.secretfinder_path
@@ -148,7 +148,7 @@ def main():
         logging.info(f"Validating SecretFinder script path: {secretfinder_path_arg}")
 
         if secretfinder_path_arg is None:
-            print(Fore.YELLOW + "ℹ️  Using built-in JS analyzer (no SecretFinder)")
+            print(Fore.YELLOW + " Using built-in JS analyzer (no SecretFinder)")
         elif os.path.isfile(secretfinder_path_arg):
             
             secretfinder_script = secretfinder_path_arg
@@ -170,31 +170,31 @@ def main():
                     break
 
             if not found_script:
-                error_msg = f"❌ SecretFinder.py not found in directory: {secretfinder_path_arg}. Looked for common names like SecretFinder.py, secretfinder.py, etc."
+                error_msg = f"SecretFinder.py not found in directory: {secretfinder_path_arg}. Looked for common names like SecretFinder.py, secretfinder.py, etc."
                 print(Fore.RED + error_msg)
                 logging.critical(error_msg)
                 sys.exit(1)
         else:
-            error_msg = f"❌ Path does not exist or is not a file/directory: {secretfinder_path_arg}"
+            error_msg = f"Path does not exist or is not a file/directory: {secretfinder_path_arg}"
             print(Fore.RED + error_msg)
             logging.critical(error_msg)
             sys.exit(1)
 
         if secretfinder_script:
             logging.info(f"SecretFinder script validated: {secretfinder_script}")
-            print(Fore.GREEN + f"✅ SecretFinder script: {secretfinder_script}")
+            print(Fore.GREEN + f"SecretFinder script: {secretfinder_script}")
 
         
         nuclei_templates = args.nuclei_templates
         if nuclei_templates:
             logging.info(f"Validating Nuclei templates path: {nuclei_templates}")
             if not os.path.exists(nuclei_templates):
-                error_msg = f"❌ Nuclei templates directory not found: {nuclei_templates}"
+                error_msg = f"Nuclei templates directory not found: {nuclei_templates}"
                 print(Fore.RED + error_msg)
                 logging.critical(error_msg)
                 sys.exit(1)
             if not os.path.isdir(nuclei_templates):
-                error_msg = f"❌ Nuclei templates path is not a directory: {nuclei_templates}"
+                error_msg = f"Nuclei templates path is not a directory: {nuclei_templates}"
                 print(Fore.RED + error_msg)
                 logging.critical(error_msg)
                 sys.exit(1)
@@ -202,9 +202,9 @@ def main():
             print(Fore.GREEN + f" Nuclei templates: {nuclei_templates}")
         else:
             logging.info("No custom Nuclei templates specified. Using default templates.")
-            print(Fore.YELLOW + "ℹ️  Using default Nuclei templates")
+            print(Fore.YELLOW + " Using default Nuclei templates")
 
-        print(Fore.GREEN + f"✅ Target set: {args.target}")
+        print(Fore.GREEN + f"Target set: {args.target}")
         print("\n")
 
         
@@ -215,11 +215,11 @@ def main():
         logging.info("Reconnaissance process completed.")
 
     except KeyboardInterrupt:
-        print("\n\n" + Fore.YELLOW + "⚠️  Process interrupted by user (Ctrl+C)")
+        print("\n\n" + Fore.YELLOW + " Process interrupted by user (Ctrl+C)")
         logging.warning("Process interrupted by user.")
         sys.exit(0)
     except Exception as e:
-        error_msg = f"\n{Fore.RED}❌ Unexpected error occurred: {e}"
+        error_msg = f"\n{Fore.RED}Unexpected error occurred: {e}"
         print(error_msg)
         logging.critical(f"Unexpected error: {e}", exc_info=True) 
         sys.exit(1)

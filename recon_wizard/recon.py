@@ -41,7 +41,7 @@ def run_command(args, step_name, output_file=None, stdin_file=None, tee_file=Non
 
     stdin_file: feed file to stdin. tee_file: write stdout to file while printing.
     """
-    print(f"\n{Fore.CYAN}▶️  {Style.BRIGHT}{step_name}")
+    print(f"\n{Fore.CYAN} {Style.BRIGHT}{step_name}")
     print(Fore.CYAN + "─" * 70)
 
     stdin = out = process = None
@@ -64,7 +64,7 @@ def run_command(args, step_name, output_file=None, stdin_file=None, tee_file=Non
                 out.write(line)
         process.wait()
     except KeyboardInterrupt:
-        print("\n\n" + Fore.YELLOW + "⚠️  Process interrupted by user (Ctrl+C)")
+        print("\n\n" + Fore.YELLOW + " Process interrupted by user (Ctrl+C)")
         if process:
             process.terminate()
             try:
@@ -74,7 +74,7 @@ def run_command(args, step_name, output_file=None, stdin_file=None, tee_file=Non
         print(Fore.YELLOW + "  Skipping this step and continuing to next...")
         return False
     except (OSError, ValueError) as e:
-        print(Fore.RED + f"❌ ERROR: {e}")
+        print(Fore.RED + f"ERROR: {e}")
         return False
     finally:
         for f in (stdin, out):
@@ -83,20 +83,20 @@ def run_command(args, step_name, output_file=None, stdin_file=None, tee_file=Non
 
     ok = process.returncode == 0
     if not ok:
-        print(Fore.RED + f"❌ Exit code {process.returncode}")
+        print(Fore.RED + f"Exit code {process.returncode}")
 
     target = output_file or tee_file
     if target:
         name = os.path.basename(target)
         if not os.path.exists(target):
-            print(Fore.RED + f"❌ Output file not created - {name}")
+            print(Fore.RED + f"Output file not created - {name}")
             return False
         size = os.path.getsize(target)
         if size == 0:
             color = Fore.RED if check_output else Fore.YELLOW
-            print(color + f"⚠️  Output empty - {name}")
+            print(color + f" Output empty - {name}")
             return False if check_output else ok
-        print(Fore.GREEN + f"✅ {name} ({size} bytes)")
+        print(Fore.GREEN + f"{name} ({size} bytes)")
     return ok
 
 
@@ -136,7 +136,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     print(Fore.GREEN + Style.BRIGHT + "=" * 70)
 
     httpx_cmd = get_httpx_path()
-    print(Fore.CYAN + f"ℹ️  Using httpx: {httpx_cmd}\n")
+    print(Fore.CYAN + f" Using httpx: {httpx_cmd}\n")
 
     p = lambda name: os.path.join(output_dir, name)
     subdomain_file, aktif_sub_file = p("subdomain.txt"), p("aktif_sub.txt")
@@ -146,15 +146,15 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
 
     sub_args, katana_depth, js_limit = PROFILES[profile]
     state = State(p("state.json"), resume)
-    print(Fore.CYAN + f"ℹ️  Profile: {profile}" + (" (resume)" if resume else ""))
+    print(Fore.CYAN + f" Profile: {profile}" + (" (resume)" if resume else ""))
 
     def stage(name):
         """True if stage must run. Prints notice when unselected or resumed."""
         if STEP_OF[name] not in steps:
-            print(Fore.YELLOW + f"⏭️  Not selected: '{name}'")
+            print(Fore.YELLOW + f" Not selected: '{name}'")
             return False
         if state.skip(name):
-            print(Fore.YELLOW + f"⏭️  Resume: '{name}' already done")
+            print(Fore.YELLOW + f" Resume: '{name}' already done")
             return False
         return True
 
@@ -169,11 +169,11 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                          "1/8 Subfinder - Enumerating subdomains", subdomain_file, check_output=True)
         if osint_thread:
             osint_thread.join()
-            print(Fore.CYAN + f"ℹ️  OSINT passive sources: {osint_out.get('report')}")
+            print(Fore.CYAN + f" OSINT passive sources: {osint_out.get('report')}")
         total = _merge_lines(subdomain_file, osint_out.get("subs", set()))
         if total:
             n_pri = priority_hosts(subdomain_file, p("priority_hosts.txt"), target)
-            print(Fore.GREEN + f"✅ {total} unique subdomains, {n_pri} priority -> priority_hosts.txt")
+            print(Fore.GREEN + f"{total} unique subdomains, {n_pri} priority -> priority_hosts.txt")
             state.done("subdomains")
 
     if stage("httpx"):
@@ -182,7 +182,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                            "2/8 Httpx - Filtering active subdomains", aktif_sub_file, check_output=True):
                 state.done("httpx")
         else:
-            print(Fore.YELLOW + "⚠️  Skipping Httpx - no subdomains found.")
+            print(Fore.YELLOW + " Skipping Httpx - no subdomains found.")
 
     if stage("wayback"):
         if _nonempty(aktif_sub_file):
@@ -190,7 +190,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                            stdin_file=aktif_sub_file, tee_file=urls_file, check_output=True):
                 state.done("wayback")
         else:
-            print(Fore.YELLOW + "⚠️  Skipping Waybackurls - no active subdomains.")
+            print(Fore.YELLOW + " Skipping Waybackurls - no active subdomains.")
 
     if use_katana and katana_depth and stage("katana"):
         if _nonempty(aktif_sub_file) and shutil.which("katana"):
@@ -201,7 +201,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                 _merge_lines(urls_file, katana_file)
                 state.done("katana")
         else:
-            print(Fore.YELLOW + "⚠️  Skipping Katana - not installed or no active hosts.")
+            print(Fore.YELLOW + " Skipping Katana - not installed or no active hosts.")
 
     if stage("uro"):
         if _nonempty(urls_file):
@@ -209,20 +209,20 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                            stdin_file=urls_file, tee_file=filter_urls_file, check_output=True):
                 state.done("uro")
         else:
-            print(Fore.YELLOW + "⚠️  Skipping Uro - no URLs found.")
+            print(Fore.YELLOW + " Skipping Uro - no URLs found.")
 
     if stage("classify"):
-        print(f"\n{Fore.CYAN}▶️  5/8 Classify - Sensitive files + JavaScript files")
+        print(f"\n{Fore.CYAN} 5/8 Classify - Sensitive files + JavaScript files")
         print(Fore.CYAN + "─" * 70)
         if _nonempty(filter_urls_file):
             n_info, n_js = classify_file(filter_urls_file, info_file, js_file)
-            print(Fore.GREEN + f"✅ {n_info} sensitive URLs -> info.txt, {n_js} JS URLs -> js.txt")
+            print(Fore.GREEN + f"{n_info} sensitive URLs -> info.txt, {n_js} JS URLs -> js.txt")
             state.done("classify")
         else:
-            print(Fore.YELLOW + "⚠️  Skipping classification - no filtered URLs.")
+            print(Fore.YELLOW + " Skipping classification - no filtered URLs.")
 
     if stage("js"):
-      print(f"\n{Fore.MAGENTA}▶️  6/8 JS Analysis - Secrets + endpoints ({concurrency} workers)")
+      print(f"\n{Fore.MAGENTA} 6/8 JS Analysis - Secrets + endpoints ({concurrency} workers)")
       print(Fore.MAGENTA + "─" * 70)
       if _nonempty(js_file):
         try:
@@ -230,22 +230,22 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                 js_urls = list(dict.fromkeys(l.strip() for l in f if l.strip()))
             if js_limit:
                 js_urls = js_urls[:js_limit]
-            print(Fore.CYAN + f"📦 {len(js_urls)} JavaScript files. Ctrl+C skips this step.\n")
+            print(Fore.CYAN + f"{len(js_urls)} JavaScript files. Ctrl+C skips this step.\n")
             res = analyze(
                 js_urls, secret_file, endpoints_file, concurrency, secretfinder_script,
                 on_progress=lambda i, n, u: print(Fore.CYAN + f"   [{i}/{n}] {u}"),
             )
-            print(f"\n{Fore.GREEN}✅ {res['unique']} unique, {res['duplicates']} duplicate, "
+            print(f"\n{Fore.GREEN}{res['unique']} unique, {res['duplicates']} duplicate, "
                   f"{res['errors']} failed, {res['endpoints']} endpoints")
             for name, n in sorted(res["secret_counts"].items()):
-                print(Fore.MAGENTA + f"   🔑 {name}: {n}")
+                print(Fore.MAGENTA + f"   {name}: {n}")
             state.done("js")
         except KeyboardInterrupt:
-            print("\n" + Fore.YELLOW + "⚠️  JS analysis interrupted. Continuing...")
+            print("\n" + Fore.YELLOW + " JS analysis interrupted. Continuing...")
       else:
-        print(Fore.YELLOW + "⚠️  No JavaScript files found, skipping.")
+        print(Fore.YELLOW + " No JavaScript files found, skipping.")
 
-    print(f"\n{Fore.RED}▶️  7/8 Nuclei - Vulnerability scanning")
+    print(f"\n{Fore.RED} 7/8 Nuclei - Vulnerability scanning")
     print(Fore.RED + "─" * 70)
     nuclei_output = None
     if 6 in steps and _nonempty(filter_urls_file):
@@ -258,13 +258,13 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                    "-ept", "ssl", "-o", nuclei_output]
         run_command(cmd, "Nuclei scan", nuclei_output)
     else:
-        print(Fore.YELLOW + "⏭️  Skipped Nuclei (select step 6, --with-nuclei or -nt)")
+        print(Fore.YELLOW + " Skipped Nuclei (select step 6, --with-nuclei or -nt)")
 
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
-    print(Fore.GREEN + Style.BRIGHT + "   ✅ RECONNAISSANCE COMPLETED")
+    print(Fore.GREEN + Style.BRIGHT + "   RECONNAISSANCE COMPLETED")
     print(Fore.GREEN + Style.BRIGHT + "=" * 70)
-    print(f"\n{Fore.CYAN}📁 Results saved in: {output_dir}")
-    print("\n" + Fore.CYAN + "📄 Generated files:")
+    print(f"\n{Fore.CYAN}Results saved in: {output_dir}")
+    print("\n" + Fore.CYAN + "Generated files:")
 
     files = ["subdomain.txt", "priority_hosts.txt", "aktif_sub.txt", "urls.txt", "filter_urls.txt",
              "info.txt", "js.txt", "secret.txt", "js_endpoints.txt"]
@@ -272,11 +272,11 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
         files.append(os.path.basename(nuclei_output))
     for f in files:
         if os.path.exists(p(f)):
-            print(f"   {Fore.GREEN}✅ {f} ({os.path.getsize(p(f))} bytes)")
+            print(f"   {Fore.GREEN}{f} ({os.path.getsize(p(f))} bytes)")
         else:
-            print(f"   {Fore.RED}❌ {f} (File not created)")
+            print(f"   {Fore.RED}{f} (File not created)")
 
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
-    print(Fore.YELLOW + "💡 Review the files above to identify potential vulnerabilities")
-    print(Fore.CYAN + "👋 Happy bug hunting!")
+    print(Fore.YELLOW + "Review the files above to identify potential vulnerabilities")
+    print(Fore.CYAN + "Happy bug hunting!")
     print(Fore.GREEN + Style.BRIGHT + "=" * 70)

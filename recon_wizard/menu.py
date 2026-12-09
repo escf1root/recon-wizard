@@ -35,21 +35,21 @@ def parse_steps(text):
 def interactive_menu():
     """Ask target, steps, profile. Return (target, steps, profile). Ctrl+C exits."""
     while True:
-        raw = input(Fore.CYAN + Style.BRIGHT + "🎯 Target link (e.g. https://example.com): " + Fore.WHITE)
+        raw = input(Fore.CYAN + Style.BRIGHT + "Target link (e.g. https://example.com): " + Fore.WHITE)
         target = normalize_target(raw)
         if is_valid_domain(target):
             break
-        print(Fore.RED + f"❌ Invalid link/domain: {raw!r}")
+        print(Fore.RED + f"Invalid link/domain: {raw!r}")
 
     print("\n" + Fore.YELLOW + Style.BRIGHT + "Pilih langkah yang dijalankan:")
     for n, label in STEPS.items():
         print(Fore.GREEN + f"  [{n}] " + Fore.WHITE + label)
     print(Fore.CYAN + "  Contoh: 1 2 3 | 1,3,5 | 2-4 | all (default = 1-5, tanpa nuclei)")
     while True:
-        steps = parse_steps(input(Fore.CYAN + Style.BRIGHT + "👉 Pilihan: " + Fore.WHITE))
+        steps = parse_steps(input(Fore.CYAN + Style.BRIGHT + "Pilihan: " + Fore.WHITE))
         if steps:
             break
-        print(Fore.RED + "❌ Pilihan tidak valid. Gunakan angka 1-6.")
+        print(Fore.RED + "Pilihan tidak valid. Gunakan angka 1-6.")
 
     profiles = {"1": "fast", "2": "balanced", "3": "deep"}
     print("\n" + Fore.YELLOW + Style.BRIGHT + "Profil kecepatan:")
@@ -57,9 +57,9 @@ def interactive_menu():
     print(Fore.GREEN + "  [2] balanced" + Fore.WHITE + "  (default)")
     print(Fore.GREEN + "  [3] deep" + Fore.WHITE + "      subfinder recursive + katana lebih dalam")
     while True:
-        choice = input(Fore.CYAN + Style.BRIGHT + "👉 Profil [2]: " + Fore.WHITE).strip() or "2"
+        choice = input(Fore.CYAN + Style.BRIGHT + "Profil [2]: " + Fore.WHITE).strip() or "2"
         if choice in profiles:
             break
-        print(Fore.RED + "❌ Pilih 1, 2, atau 3.")
+        print(Fore.RED + "Pilih 1, 2, atau 3.")
     print()
     return target, steps, profiles[choice]
