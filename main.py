@@ -38,10 +38,12 @@ logging.basicConfig(
 from recon_wizard.utils import clear_screen, print_3d_banner, print_author_banner, is_valid_domain, normalize_target
 from recon_wizard.checks import check_required_tools
 from recon_wizard.recon import run_recon
+from recon_wizard.menu import interactive_menu, parse_steps
 
 def print_colored_help():
     print(Fore.CYAN + Style.BRIGHT + "Automated Reconnaissance Tool")
     print("\n" + Fore.YELLOW + "Usage:")
+    print(Fore.WHITE + "  python3 main.py                    (interactive menu)")
     print(Fore.WHITE + "  python3 main.py <link> [OPTIONS]   (e.g. https://example.com or example.com)\n")
 
     print(Fore.YELLOW + "Options:")
@@ -53,6 +55,7 @@ def print_colored_help():
     print(Fore.WHITE + "\t\t\t\tIf not provided, default Nuclei templates are used.")
     print(Fore.GREEN + "  -p, --profile P" + Fore.WHITE + "\t\t\tfast | balanced (default) | deep")
     print(Fore.GREEN + "  --resume" + Fore.WHITE + "\t\t\tSkip stages already finished in output dir (state.json)")
+    print(Fore.GREEN + "  --steps LIST" + Fore.WHITE + "\t\t\tRun only chosen steps, e.g. 1,2,3 (1-6)")
     print(Fore.GREEN + "  --with-nuclei" + Fore.WHITE + "\t\t\tRun Nuclei scan (no prompt; implied by -nt)")
     print(Fore.GREEN + "  --no-osint" + Fore.WHITE + "\t\t\tSkip passive OSINT subdomain APIs")
     print(Fore.GREEN + "  --no-katana" + Fore.WHITE + "\t\t\tSkip Katana crawling")
@@ -62,7 +65,12 @@ def print_colored_help():
     print(Fore.CYAN + " python3 main.py -t example.com -o ./domain -sf /path/to/secretfinder/\n")
 
 def main():
-    
+    clear_screen()
+    print_3d_banner()
+    print("\n")
+    print_author_banner()
+    print()
+
     if "-h" in sys.argv or "--help" in sys.argv:
         print_colored_help()
         sys.exit(0)
@@ -78,13 +86,23 @@ def main():
     parser.add_argument('--no-katana', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('-p', '--profile', choices=['fast', 'balanced', 'deep'], default='balanced', help=argparse.SUPPRESS)
     parser.add_argument('--resume', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--steps', help=argparse.SUPPRESS)
     parser.add_argument('-nt', '--nuclei-templates', help=argparse.SUPPRESS)
 
     args = parser.parse_args()
 
     raw_target = args.target or args.url
+    steps = None
+    if args.steps:
+        steps = parse_steps(args.steps)
+        if not steps:
+            parser.error("--steps must be numbers 1-6, e.g. --steps 1,2,3")
     if not raw_target:
-        parser.error("target link required: python3 main.py <link>")
+        try:
+            raw_target, steps, args.profile = interactive_menu()
+        except (KeyboardInterrupt, EOFError):
+            print("\n" + Fore.YELLOW + "⚠️  Cancelled")
+            sys.exit(0)
     args.target = normalize_target(raw_target)
 
     
@@ -94,12 +112,6 @@ def main():
         logging.error(error_msg)
         sys.exit(1)
     logging.info(f"Target domain validated: {args.target}")
-
-    clear_screen()
-    print_3d_banner()
-    print("\n")
-    print_author_banner()
-    print()
 
     try:
         
@@ -199,7 +211,7 @@ def main():
         logging.info("Starting reconnaissance process...")
         run_recon(args.target, output_dir, secretfinder_script, nuclei_templates, args.concurrency,
                   args.with_nuclei, not args.no_osint, not args.no_katana,
-                  args.profile, args.resume)
+                  args.profile, args.resume, steps)
         logging.info("Reconnaissance process completed.")
 
     except KeyboardInterrupt:

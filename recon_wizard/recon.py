@@ -100,6 +100,7 @@ def run_command(args, step_name, output_file=None, stdin_file=None, tee_file=Non
     return ok
 
 
+STEP_OF = {"subdomains": 1, "httpx": 2, "wayback": 3, "katana": 3, "uro": 4, "classify": 5, "js": 5}
 KATANA_EXCLUDE = "woff,woff2,ttf,eot,css,png,jpg,jpeg,gif,svg,ico"
 
 
@@ -126,7 +127,10 @@ PROFILES = {
 
 
 def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurrency=20,
-              with_nuclei=False, osint=True, use_katana=True, profile="balanced", resume=False):
+              with_nuclei=False, osint=True, use_katana=True, profile="balanced", resume=False,
+              steps=None):
+    if steps is None:
+        steps = {1, 2, 3, 4, 5} | ({6} if with_nuclei or nuclei_templates else set())
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
     print(Fore.GREEN + Style.BRIGHT + "    Step 5: Starting Automated Reconnaissance")
     print(Fore.GREEN + Style.BRIGHT + "=" * 70)
@@ -145,7 +149,10 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     print(Fore.CYAN + f"ℹ️  Profile: {profile}" + (" (resume)" if resume else ""))
 
     def stage(name):
-        """True if stage must run. Prints skip notice when resumed."""
+        """True if stage must run. Prints notice when unselected or resumed."""
+        if STEP_OF[name] not in steps:
+            print(Fore.YELLOW + f"⏭️  Not selected: '{name}'")
+            return False
         if state.skip(name):
             print(Fore.YELLOW + f"⏭️  Resume: '{name}' already done")
             return False
@@ -241,7 +248,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     print(f"\n{Fore.RED}▶️  7/8 Nuclei - Vulnerability scanning")
     print(Fore.RED + "─" * 70)
     nuclei_output = None
-    if (with_nuclei or nuclei_templates) and _nonempty(filter_urls_file):
+    if 6 in steps and _nonempty(filter_urls_file):
         if nuclei_templates:
             nuclei_output = p("nuclei_custom_scan.txt")
             cmd = ["nuclei", "-l", filter_urls_file, "-t", nuclei_templates, "-ept", "ssl", "-o", nuclei_output]
@@ -251,7 +258,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                    "-ept", "ssl", "-o", nuclei_output]
         run_command(cmd, "Nuclei scan", nuclei_output)
     else:
-        print(Fore.YELLOW + "⏭️  Skipped Nuclei (use --with-nuclei or -nt)")
+        print(Fore.YELLOW + "⏭️  Skipped Nuclei (select step 6, --with-nuclei or -nt)")
 
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
     print(Fore.GREEN + Style.BRIGHT + "   ✅ RECONNAISSANCE COMPLETED")

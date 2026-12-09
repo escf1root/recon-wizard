@@ -81,6 +81,15 @@ def test_state_resume():
     assert not State(path, resume=True).skip("uro")
 
 
+def test_parse_steps():
+    from recon_wizard.menu import parse_steps
+    assert parse_steps("1 2 3") == {1, 2, 3} and parse_steps("1,3,5") == {1, 3, 5}
+    assert parse_steps("2-4") == {2, 3, 4} and parse_steps("") == {1, 2, 3, 4, 5}
+    assert parse_steps("all") == {1, 2, 3, 4, 5} and parse_steps("6") == {6}
+    for bad in ("0", "7", "a b", "4-2", "1;2", "12"):
+        assert parse_steps(bad) is None, bad
+
+
 if __name__ == "__main__":
     for n, fn in list(globals().items()):
         if n.startswith("test_"):

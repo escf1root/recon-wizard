@@ -129,6 +129,7 @@ go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 Automated Reconnaissance Tool
 
 Usage:
+  python3 main.py                        (interactive menu: pick link + steps 1-6)
   python3 main.py <link> [OPTIONS]   (e.g. https://example.com or example.com)
 
 Options:
@@ -139,6 +140,7 @@ Options:
                                 If not provided, default Nuclei templates are used.
   -c, --concurrency N           Parallel workers for JS analysis (default: 20)
   -p, --profile P               fast | balanced (default) | deep
+  --steps LIST                  Run only chosen steps, e.g. 1,2,3 (1-6)
   --resume                      Skip stages already finished (state.json)
   --with-nuclei                 Run Nuclei without prompt (implied by -nt)
   --no-osint                    Skip passive OSINT subdomain APIs
