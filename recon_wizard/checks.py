@@ -21,6 +21,16 @@ import subprocess
 import shutil
 from colorama import Fore, Style
 
+# Pipeline step -> required external tools. Katana is optional at runtime.
+STEP_TOOLS = {
+    1: ["subfinder"],
+    2: ["httpx"],
+    3: ["waybackurls"],
+    4: ["uro"],
+    6: ["nuclei"],
+}
+
+
 def find_httpx():
     """Return path of ProjectDiscovery httpx, or None.
 
@@ -57,25 +67,42 @@ def check_tool(tool_name):
     if tool_path:
         print(Fore.GREEN + f"[OK] {tool_name}")
         return True
-    else:
-        print(Fore.RED + f"{tool_name} - NOT FOUND")
-        return False
+    print(Fore.RED + f"{tool_name} - NOT FOUND")
+    return False
 
-def check_required_tools():
-    print(Fore.MAGENTA + Style.BRIGHT + "Step 1: Checking Required Tools")
+
+def required_tools_for(steps=None):
+    """External tools needed by the selected steps (None = every step)."""
+    if steps is None:
+        steps = set(STEP_TOOLS)
+    tools = []
+    for step in sorted(set(steps)):
+        for tool in STEP_TOOLS.get(step, ()):
+            if tool not in tools:
+                tools.append(tool)
+    return tools
+
+
+def check_required_tools(steps=None):
+    """Check only tools the selected steps actually use."""
+    print(Fore.MAGENTA + Style.BRIGHT + "Checking Required Tools")
     print(Fore.MAGENTA + "-" * 70)
-    
-    required_tools = ['subfinder', 'httpx', 'waybackurls', 'uro', 'nuclei']
-    
+
+    required_tools = required_tools_for(steps)
+
     all_found = True
     for tool in required_tools:
         if not check_tool(tool):
             all_found = False
-    
+
+    if not shutil.which("katana"):
+        print(Fore.YELLOW + "[OPTIONAL] katana not found - crawling stage will be skipped")
+
     if not all_found:
-        print("\n" + Fore.RED + Style.BRIGHT + "Missing tools detected. Please install them first.")
+        print("\n" + Fore.RED + Style.BRIGHT + "Missing tools detected. Install them first, "
+              "or deselect the steps that need them.")
         print(Fore.YELLOW + "Installation guide: https://github.com/projectdiscovery")
         sys.exit(1)
-    
+
     print(Fore.MAGENTA + "-" * 70)
-    print(Fore.GREEN + Style.BRIGHT + "All tools are ready!\n")
+    print(Fore.GREEN + Style.BRIGHT + "All required tools are ready!\n")

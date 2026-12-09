@@ -6,15 +6,16 @@ from recon_wizard.utils import normalize_target, is_valid_domain
 from recon_wizard.vuln_checks import VULN_CATEGORIES
 
 STEPS = {
-    1: "Subdomain enumeration   (subfinder + passive OSINT)",
+    1: "Subdomain enumeration   (subfinder + OSINT pasif)",
     2: "Live host probe         (httpx)",
     3: "URL collection          (waybackurls + katana)",
     4: "URL dedup               (uro)",
-    5: "Classify + JS analysis  (sensitive files, secrets, endpoints)",
-    6: "Nuclei scan             (only on targets you are authorized to test)",
-    7: "Vulnerability checks    (safe native probes + one-liner playbook)",
+    5: "Classify + JS analysis  (file sensitif, secrets, endpoints)",
+    6: "Nuclei scan             (khusus target berizin)",
+    7: "Vulnerability checks    (probe aman + manual target + playbook)",
 }
 DEFAULT_STEPS = {1, 2, 3, 4, 5, 6, 7}
+MANUAL_ONLY = {"ssrf", "rce", "graphql"}
 
 
 def parse_steps(text):
@@ -64,11 +65,12 @@ def parse_variants(text):
 
 def choose_variants():
     """Ask which vulnerability categories to test. Return (categories, deep)."""
-    print("\n" + Fore.YELLOW + Style.BRIGHT + "Pilih varian yang diperiksa:")
+    print("\n" + Fore.YELLOW + Style.BRIGHT + "Pilih varian pemeriksaan:")
     for n, (name, label) in enumerate(VARIANTS, 1):
-        print(Fore.GREEN + f"  [{n}] " + Fore.WHITE + f"{label}  ({name})")
-    print(Fore.GREEN + "  [d] " + Fore.WHITE + "payload loxs + Penetration-List optional corpus (XSS, redirect, LFI)")
-    print(Fore.CYAN + "  Contoh: 1 3 | xss,sqli | all | deep | 1,2 deep")
+        kind = "manual" if name in MANUAL_ONLY else "probe"
+        print(Fore.GREEN + f"  [{n:>2}] " + Fore.WHITE + f"{name:<17}" + Fore.CYAN + f"({kind}) " + Fore.WHITE + label)
+    print(Fore.GREEN + "  [ d] " + Fore.WHITE + "mode deep (payload loxs + Penetration-List opsional + header ekstra)")
+    print(Fore.CYAN + "  Contoh: Enter=all | 1,6,9 | xss,sqli | deep | 1,6 deep")
     while True:
         parsed = parse_variants(input(Fore.CYAN + Style.BRIGHT + "Varian [all]: " + Fore.WHITE))
         if parsed:
@@ -77,20 +79,41 @@ def choose_variants():
 
 
 def interactive_menu():
-    """Ask target, steps, variants, profile. Return them. Ctrl+C exits."""
+    """Ask target and quick mode (or custom steps/variants/profile). Ctrl+C exits."""
     while True:
-        raw = input(Fore.CYAN + Style.BRIGHT + "Target link (e.g. https://example.com): " + Fore.WHITE)
+        raw = input(Fore.CYAN + Style.BRIGHT + "Target domain/URL (contoh: example.com): " + Fore.WHITE)
         target = normalize_target(raw)
         if is_valid_domain(target):
             break
-        print(Fore.RED + f"Invalid link/domain: {raw!r}")
+        print(Fore.RED + f"Domain/URL tidak valid: {raw!r}")
+
+    print("\n" + Fore.YELLOW + Style.BRIGHT + "Pilih mode scan:")
+    print(Fore.GREEN + "  [1] Full Scan (default)" + Fore.WHITE + "   - Recon + JS + Safe Probes + Nuclei")
+    print(Fore.GREEN + "  [2] Recon + Safe Probes" + Fore.WHITE + "   - Recon + JS + Safe Probes (tanpa Nuclei, lebih cepat)")
+    print(Fore.GREEN + "  [3] Recon Only" + Fore.WHITE + "            - Subdomain, Live Host, URL, JS saja")
+    print(Fore.GREEN + "  [4] Custom" + Fore.WHITE + "                - Pilih langkah (1-7), varian, dan profil manual")
+    while True:
+        mode = input(Fore.CYAN + Style.BRIGHT + "Mode [1]: " + Fore.WHITE).strip() or "1"
+        if mode in ("1", "2", "3", "4"):
+            break
+        print(Fore.RED + "Pilih 1, 2, 3, atau 4.")
+
+    if mode == "1":
+        print()
+        return target, set(DEFAULT_STEPS), "balanced", set(VULN_CATEGORIES), False
+    if mode == "2":
+        print()
+        return target, {1, 2, 3, 4, 5, 7}, "balanced", set(VULN_CATEGORIES), False
+    if mode == "3":
+        print()
+        return target, {1, 2, 3, 4, 5}, "balanced", set(VULN_CATEGORIES), False
 
     print("\n" + Fore.YELLOW + Style.BRIGHT + "Pilih langkah yang dijalankan:")
     for n, label in STEPS.items():
         print(Fore.GREEN + f"  [{n}] " + Fore.WHITE + label)
-    print(Fore.CYAN + "  Contoh: 1 2 3 | 1,3,5 | 2-4 | all (default 1-7: nuclei + cek kerentanan)")
+    print(Fore.CYAN + "  Contoh: Enter=all | 1 2 3 | 1,3,5 | 2-4")
     while True:
-        steps = parse_steps(input(Fore.CYAN + Style.BRIGHT + "Pilihan: " + Fore.WHITE))
+        steps = parse_steps(input(Fore.CYAN + Style.BRIGHT + "Langkah [all]: " + Fore.WHITE))
         if steps:
             break
         print(Fore.RED + "Pilihan tidak valid. Gunakan angka 1-7.")

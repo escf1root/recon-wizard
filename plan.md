@@ -44,7 +44,7 @@ Target input → validation/scope → selected recon stages → URL inventory �
 - Do not bundle unlicensed upstream files.
 
 ## Deferred
-- POST/JSON/header injection needs explicit design and tests.
+- POST/JSON/body injection needs explicit design and tests. Safe header canaries are implemented; body mutation is not.
 - SSRF safe canary workflows need authorization UX and callback ownership validation.
 - Authenticated scans need secure credential storage and explicit scope.
 - Machine-readable JSON report needs stable schema request.

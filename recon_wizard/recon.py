@@ -21,16 +21,17 @@ import shutil
 import sys
 import threading
 import signal
+from urllib.parse import urlsplit
 from colorama import Fore, Style
 
 from recon_wizard.checks import find_httpx
-from recon_wizard.classifier import classify_file, priority_hosts
+from recon_wizard.classifier import classify_file, filter_app_urls, priority_hosts
 from recon_wizard.osint_subs import collect
 from recon_wizard.state import State
 from recon_wizard.js_analyzer import analyze
 from recon_wizard.vuln_checks import (
-    PROBES, classify_targets, run_checks, urls_with_params, write_findings,
-    write_playbook, write_targets,
+    PROBES, classify_targets, configure_rate, header_probe_targets, run_checks,
+    urls_with_params, write_findings, write_playbook, write_targets,
 )
 
 
@@ -195,13 +196,17 @@ PROFILES = {
 
 def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurrency=20,
               with_nuclei=False, osint=True, use_katana=True, profile="balanced", resume=False,
-              steps=None, vuln_categories=None, vuln_deep=False):
+              steps=None, vuln_categories=None, vuln_deep=False, probe_rate=None, url_exclude=None):
     if steps is None:
-        steps = {1, 2, 3, 4, 5} | ({6} if with_nuclei or nuclei_templates else set())
+        # Safe default: recon + native probes; Nuclei must be requested explicitly.
+        steps = {1, 2, 3, 4, 5, 7}
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
-    print(Fore.GREEN + Style.BRIGHT + "    Step 5: Starting Automated Reconnaissance")
+    print(Fore.GREEN + Style.BRIGHT + "    Starting Reconnaissance")
     print(Fore.GREEN + Style.BRIGHT + "=" * 70)
 
+    configure_rate(probe_rate)
+    if probe_rate:
+        print(Fore.CYAN + f" Probe rate limit: {probe_rate} requests/second")
     httpx_cmd = get_httpx_path()
     print(Fore.CYAN + f" Using httpx: {httpx_cmd}\n")
 
@@ -210,6 +215,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     urls_file, filter_urls_file = p("urls.txt"), p("filter_urls.txt")
     info_file, js_file = p("info.txt"), p("js.txt")
     secret_file, endpoints_file = p("secret.txt"), p("js_endpoints.txt")
+    targets_file = p("nuclei_targets.txt")
 
     sub_args, katana_depth, js_limit = PROFILES[profile]
     state = State(p("state.json"), resume)
@@ -224,6 +230,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
         "with_nuclei": bool(with_nuclei), "osint": bool(osint), "use_katana": bool(use_katana),
         "concurrency": int(concurrency), "nuclei_templates": nuclei_templates,
         "secretfinder_script": secretfinder_script,
+        "probe_rate": probe_rate, "url_exclude": url_exclude,
         })
 
     def stage(name):
@@ -247,7 +254,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                 target=lambda: osint_out.update(zip(("subs", "report"), collect(target))), daemon=True)
             osint_thread.start()
         sub_result = _run_stage_command(state, "subdomains", ["subfinder", "-d", target] + sub_args + ["-o", subdomain_file],
-                                        "1/8 Subfinder - Enumerating subdomains", output_file=subdomain_file,
+                                        "Step 1/7 Subfinder - Enumerating subdomains", output_file=subdomain_file,
                                         check_output=True)
         if osint_thread:
             osint_thread.join()
@@ -262,7 +269,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     if stage("httpx"):
         if _nonempty(subdomain_file):
             result = _run_stage_command(state, "httpx", [httpx_cmd, "-l", subdomain_file, "-fc", "403,404", "-o", aktif_sub_file],
-                                        "2/8 Httpx - Filtering active subdomains", output_file=aktif_sub_file,
+                                        "Step 2/7 Httpx - Filtering active subdomains", output_file=aktif_sub_file,
                                         check_output=True)
             if result is True:
                 state.done("httpx")
@@ -272,7 +279,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
 
     if stage("wayback"):
         if _nonempty(aktif_sub_file):
-            result = _run_stage_command(state, "wayback", ["waybackurls"], "3/8 Waybackurls - Fetching archived URLs",
+            result = _run_stage_command(state, "wayback", ["waybackurls"], "Step 3/7 Waybackurls - Fetching archived URLs",
                                         stdin_file=aktif_sub_file, tee_file=urls_file, check_output=True)
             if result is True:
                 state.done("wayback")
@@ -285,7 +292,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
             katana_file = p("katana_urls.txt")
             if _run_stage_command(state, "katana", ["katana", "-list", aktif_sub_file, "-silent", "-nc", "-jc", "-d", str(katana_depth),
                             "-ef", KATANA_EXCLUDE, "-o", katana_file],
-                           "3b/8 Katana - Crawling active hosts", output_file=katana_file):
+                           "Step 3/7 Katana - Crawling active hosts", output_file=katana_file):
                 _merge_lines(urls_file, katana_file)
                 state.done("katana")
         else:
@@ -295,7 +302,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
 
     if stage("uro"):
         if _nonempty(urls_file):
-            result = _run_stage_command(state, "uro", ["uro"], "4/8 Uro - Cleaning duplicate URLs",
+            result = _run_stage_command(state, "uro", ["uro"], "Step 4/7 Uro - Cleaning duplicate URLs",
                                         stdin_file=urls_file, tee_file=filter_urls_file, check_output=True)
             if result is True:
                 state.done("uro")
@@ -305,7 +312,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
 
     if stage("classify"):
         state.start("classify")
-        print(f"\n{Fore.CYAN} 5/8 Classify - Sensitive files + JavaScript files")
+        print(f"\n{Fore.CYAN} Step 5/7 Classify - Sensitive files + JavaScript files")
         print(Fore.CYAN + "─" * 70)
         if _nonempty(filter_urls_file):
             n_info, n_js = classify_file(filter_urls_file, info_file, js_file)
@@ -316,7 +323,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
             finish_empty("classify")
 
     if stage("js"):
-        print(f"\n{Fore.MAGENTA} 6/8 JS Analysis - Secrets + endpoints ({concurrency} workers)")
+        print(f"\n{Fore.MAGENTA} Step 5/7 JS Analysis - Secrets + endpoints ({concurrency} workers)")
         print(Fore.MAGENTA + "─" * 70)
         if _nonempty(js_file):
             state.start("js")
@@ -329,11 +336,18 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                 res = analyze(
                     js_urls, secret_file, endpoints_file, concurrency, secretfinder_script,
                     on_progress=lambda i, n, u: print(Fore.CYAN + f"   [{i}/{n}] {u}"),
+                    resume=resume,
                 )
                 print(f"\n{Fore.GREEN}{res['unique']} unique, {res['duplicates']} duplicate, "
+                      f"{res['skipped_non_js']} non-JS skipped, "
                       f"{res['errors']} failed, {res['endpoints']} endpoints")
+                if res.get("error_details"):
+                    print(Fore.YELLOW + "   Fetch errors (inconclusive): " + ", ".join(
+                        f"{name}={count}" for name, count in sorted(res["error_details"].items())))
                 for name, n in sorted(res["secret_counts"].items()):
                     print(Fore.MAGENTA + f"   {name}: {n}")
+                if res["secret_counts"]:
+                    print(Fore.YELLOW + "   Static secret matches are unverified; check secret.txt before treating them as exposed credentials.")
                 state.done("js")
             except KeyboardInterrupt:
                 choice = _interrupt_choice()
@@ -347,24 +361,43 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
             print(Fore.YELLOW + " No JavaScript files found, skipping.")
             finish_empty("js")
 
-    print(f"\n{Fore.RED} 7/8 Nuclei - Vulnerability scanning")
+    n_targets = 0
+    if 6 in steps or 7 in steps:
+        print(f"\n{Fore.CYAN} Target filtering - dropping static/CDN assets, dead hosts, duplicate shapes")
+        print(Fore.CYAN + "─" * 70)
+        live_hosts = None
+        if _nonempty(aktif_sub_file):
+            with open(aktif_sub_file, encoding="utf-8", errors="replace") as f:
+                live_hosts = {(urlsplit(line.strip()).hostname or "").lower().rstrip(".")
+                              for line in f if line.strip()}
+            live_hosts.discard("")
+        n_targets = filter_app_urls(filter_urls_file, targets_file, target,
+                                    extra_files=[endpoints_file, aktif_sub_file],
+                                    exclude=url_exclude, live_hosts=live_hosts)
+        print(Fore.GREEN + f"{n_targets} probe/Nuclei targets -> nuclei_targets.txt")
+        if not n_targets:
+            print(Fore.YELLOW + " No usable targets after filtering - is the target reachable?")
+
+    print(f"\n{Fore.RED} Step 6/7 Nuclei - Vulnerability scanning")
     print(Fore.RED + "─" * 70)
     nuclei_output = None
     if 6 in steps:
         if stage("nuclei"):
-            if _nonempty(filter_urls_file):
+            if n_targets:
                 if nuclei_templates:
                     nuclei_output = p("nuclei_custom_scan.txt")
-                    cmd = ["nuclei", "-l", filter_urls_file, "-t", nuclei_templates, "-ept", "ssl", "-o", nuclei_output]
+                    cmd = ["nuclei", "-l", targets_file, "-t", nuclei_templates, "-ept", "ssl", "-o", nuclei_output]
                 else:
                     nuclei_output = p("nuclei.txt")
-                    cmd = ["nuclei", "-l", filter_urls_file, "-severity", "low,medium,high,critical",
-                           "-ept", "ssl", "-o", nuclei_output]
+                    print(Fore.CYAN + " Default Nuclei profile: medium/high/critical, selected intrusive tags excluded, 5 req/s.")
+                    cmd = ["nuclei", "-l", targets_file, "-severity", "medium,high,critical",
+                           "-exclude-tags", "dos,fuzz,intrusive,bruteforce", "-rl", "5",
+                           "-bs", "10", "-c", "10", "-ept", "ssl", "-o", nuclei_output]
                 result = _run_stage_command(state, "nuclei", cmd, "Nuclei scan", output_file=nuclei_output)
                 if result is True:
                     state.done("nuclei")
             else:
-                print(Fore.YELLOW + " Skipped Nuclei - no filtered URLs.")
+                print(Fore.YELLOW + " Skipped Nuclei - no usable targets after filtering.")
                 finish_empty("nuclei")
         else:
             nuclei_output = p("nuclei_custom_scan.txt" if nuclei_templates else "nuclei.txt")
@@ -374,26 +407,29 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     vuln_file, playbook_file = p("vuln_candidates.txt"), p("oneliners.txt")
     if stage("vuln"):
         cats = vuln_categories or {name for name, _ in PROBES}
-        print(f"\n{Fore.YELLOW} 8/8 Vulnerability checks - safe probes + playbook")
+        print(f"\n{Fore.YELLOW} Step 7/7 Vulnerability checks - safe probes + playbook")
         print(Fore.YELLOW + "─" * 70)
         print(Fore.CYAN + f" Variants: {', '.join(sorted(cats))}" + (" (deep)" if vuln_deep else ""))
-        targets = classify_targets(filter_urls_file, target)
-        n_targets = write_targets(p("vuln_targets.txt"), targets)
-        if n_targets:
+        targets = classify_targets(targets_file or filter_urls_file, target)
+        n_manual = write_targets(p("vuln_targets.txt"), targets)
+        if n_manual:
             print(Fore.GREEN + " Manual targets -> vuln_targets.txt: "
                   + ", ".join(f"{k}={len(set(v))}" for k, v in targets.items() if v))
-        state.finish_empty("vuln")
-        vuln_urls = urls_with_params(filter_urls_file, target, limit=400 if vuln_deep else 150)
-        if not vuln_urls:
-            print(Fore.YELLOW + " No in-scope URLs with parameters, skipping.")
+        vuln_urls = urls_with_params(targets_file, target, limit=400 if vuln_deep else 150)
+        header_urls = header_probe_targets(targets_file, target, existing_urls=vuln_urls, limit=25)
+        probe_urls = vuln_urls + header_urls
+        if not probe_urls:
+            print(Fore.YELLOW + " No in-scope targets to probe, skipping.")
             finish_empty("vuln")
         else:
-            write_playbook(playbook_file, vuln_urls, target)
-            print(Fore.GREEN + f" Playbook: oneliners.txt + vuln_urls.txt ({len(vuln_urls)} URLs)")
+            if vuln_urls:
+                write_playbook(playbook_file, vuln_urls, target)
+                print(Fore.GREEN + f" Playbook: oneliners.txt + vuln_urls.txt ({len(vuln_urls)} parameterized URLs)")
+            print(Fore.CYAN + f" Probe targets: {len(vuln_urls)} parameterized + {len(header_urls)} header/CORS endpoints")
             run_probes = True
             if sys.stdin.isatty():
-                answer = input(Fore.YELLOW + f" Send probes to {len(vuln_urls)} URLs? [y/N]: ")
-                run_probes = answer.strip().lower().startswith("y")
+                answer = input(Fore.YELLOW + f" Send safe probes to {len(probe_urls)} URLs? [Y/n]: ")
+                run_probes = not answer.strip().lower().startswith("n")
             if run_probes:
                 try:
                     state.start("vuln")
@@ -401,7 +437,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                         progress_file = vuln_file + ".progress.json"
                         if os.path.exists(progress_file):
                             os.remove(progress_file)
-                    res = run_checks(vuln_urls, vuln_file, categories=cats, deep=vuln_deep,
+                    res = run_checks(probe_urls, vuln_file, categories=cats, deep=vuln_deep,
                                      concurrency=8,
                                      on_progress=lambda i, n, u: print(Fore.CYAN + f"   [{i}/{n}] {u}"),
                                      resume=resume)
@@ -417,9 +453,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
                         res = None
                     else:
                         raise ScanInterrupted("vuln")
-                if res is None:
-                    pass
-                else:
+                if res is not None:
                     print(Fore.GREEN + f"\n{res['hits']} candidates -> vuln_candidates.txt")
                     for name, n in sorted(res["counts"].items()):
                         print(Fore.MAGENTA + f"   {name}: {n}")
@@ -432,7 +466,10 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     if (6 in steps and nuclei_output) or (7 in steps and os.path.exists(vuln_file)):
         findings = write_findings(findings_file, nuclei_output, vuln_file)
     if findings:
+        verify = sum(1 for line in findings if "[VERIFY]" in line)
+        info = sum(1 for line in findings if "[INFO]" in line)
         print(f"\n{Fore.RED}{Style.BRIGHT} FINDINGS ({len(findings)})")
+        print(Fore.CYAN + f"   {verify} need manual verification, {info} informational")
         print(Fore.RED + "─" * 70)
         for line in findings[:20]:
             print(Fore.WHITE + "  " + line)
@@ -446,7 +483,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     print("\n" + Fore.CYAN + "Generated files:")
 
     files = ["subdomain.txt", "priority_hosts.txt", "aktif_sub.txt", "urls.txt", "filter_urls.txt",
-             "info.txt", "js.txt", "secret.txt", "js_endpoints.txt",
+             "nuclei_targets.txt", "info.txt", "js.txt", "secret.txt", "js_endpoints.txt",
              "oneliners.txt", "vuln_urls.txt", "vuln_candidates.txt", "vuln_targets.txt", "findings.txt"]
     if nuclei_output:
         files.append(os.path.basename(nuclei_output))
@@ -454,7 +491,7 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
         if os.path.exists(p(f)):
             print(f"   {Fore.GREEN}{f} ({os.path.getsize(p(f))} bytes)")
         else:
-            print(f"   {Fore.RED}{f} (File not created)")
+            print(f"   {Fore.YELLOW}{f} (not created - stage skipped or no input)")
 
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
     print(Fore.YELLOW + "Next: open findings.txt, verify, then run oneliners.txt for deeper tests")

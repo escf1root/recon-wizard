@@ -40,7 +40,7 @@ from recon_wizard.utils import clear_screen, print_3d_banner, print_author_banne
 from recon_wizard.checks import check_required_tools
 from recon_wizard.recon import run_recon, ScanInterrupted
 from recon_wizard.menu import interactive_menu, parse_steps, parse_variants
-from recon_wizard.vuln_checks import VULN_CATEGORIES, run_checks, write_findings
+from recon_wizard.vuln_checks import VULN_CATEGORIES, configure_rate, run_checks, write_findings
 from recon_wizard.state import load_config
 
 def print_colored_help():
@@ -60,11 +60,13 @@ def print_colored_help():
     print(Fore.GREEN + "  --resume" + Fore.WHITE + "\t\t\tResume using state.json in output dir")
     print(Fore.GREEN + "  --resume-from DIR" + Fore.WHITE + "\t\tContinue saved scan using DIR/state.json settings")
     print(Fore.GREEN + "  --continue-last" + Fore.WHITE + "\t\tFind latest results/state.json in current directory and resume")
-    print(Fore.GREEN + "  --steps LIST" + Fore.WHITE + "\t\t\tRun only chosen steps, e.g. 1,2,3 (1-7; 7 = vuln checks)")
-    print(Fore.GREEN + "  --vuln LIST" + Fore.WHITE + "\t\t\tVuln variants: xss,html_injection,ssrf,rce,graphql,sqli,ssti,lfi,open_redirect,cors,crlf,oauth,deserialization | all | deep")
+    print(Fore.GREEN + "  --steps LIST" + Fore.WHITE + "\t\t\tRun only chosen steps, e.g. 1,2,3 (1-7; 6 = Nuclei, 7 = safe probes)")
+    print(Fore.GREEN + "  --vuln LIST" + Fore.WHITE + "\t\t\tVuln variants: xss,html_injection,ssrf,rce,graphql,sqli,ssti,lfi,open_redirect,cors,crlf,oauth,deserialization,header_injection | all | deep")
     print(Fore.GREEN + "  --test-url URL" + Fore.WHITE + "\t\t\tTest a URL directly, skips recon (comma-separated)")
-    print(Fore.GREEN + "  --param NAME" + Fore.WHITE + "\t\t\tOnly inject into this query parameter")
-    print(Fore.GREEN + "  --deep" + Fore.WHITE + "\t\t\tUse extended payload corpus (xss, redirect, lfi)")
+    print(Fore.GREEN + "  --param NAME" + Fore.WHITE + "\t\t\tOnly inject into these query parameters (comma-separated)")
+    print(Fore.GREEN + "  --deep" + Fore.WHITE + "\t\t\tUse extended payload corpus (xss, redirect, lfi, extra headers)")
+    print(Fore.GREEN + "  --probe-rate N" + Fore.WHITE + "\t\t\tCap native probe traffic at N requests/second (0 = off)")
+    print(Fore.GREEN + "  --exclude REGEX" + Fore.WHITE + "\t\tDrop matching URLs before Nuclei/probes (comma-separated)")
     print(Fore.GREEN + "  --with-nuclei" + Fore.WHITE + "\t\t\tRun Nuclei scan (no prompt; implied by -nt)")
     print(Fore.GREEN + "  --no-osint" + Fore.WHITE + "\t\t\tSkip passive OSINT subdomain APIs")
     print(Fore.GREEN + "  --no-katana" + Fore.WHITE + "\t\t\tSkip Katana crawling")
@@ -102,6 +104,8 @@ def main():
     parser.add_argument('--test-url', help=argparse.SUPPRESS)
     parser.add_argument('--param', help=argparse.SUPPRESS)
     parser.add_argument('--deep', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--probe-rate', type=float, default=0.0, help=argparse.SUPPRESS)
+    parser.add_argument('--exclude', help=argparse.SUPPRESS)
     parser.add_argument('-nt', '--nuclei-templates', help=argparse.SUPPRESS)
 
     args = parser.parse_args()
@@ -138,6 +142,8 @@ def main():
         args.concurrency = args.concurrency if args.concurrency != 20 else saved.get("concurrency", 20)
         saved_templates = saved.get("nuclei_templates")
         saved_secretfinder = saved.get("secretfinder_script")
+        args.probe_rate = args.probe_rate or saved.get("probe_rate") or 0.0
+        args.exclude = args.exclude or saved.get("url_exclude")
         args.nuclei_templates = args.nuclei_templates or (saved_templates if saved_templates and os.path.exists(saved_templates) else None)
         args.secretfinder_path = args.secretfinder_path or (saved_secretfinder if saved_secretfinder and os.path.exists(saved_secretfinder) else None)
 
@@ -167,6 +173,9 @@ def main():
         os.makedirs(args.output_dir, exist_ok=True)
         vuln_file = os.path.join(args.output_dir, "vuln_candidates.txt")
         findings_file = os.path.join(args.output_dir, "findings.txt")
+        configure_rate(args.probe_rate)
+        if args.probe_rate:
+            print(Fore.CYAN + f" Probe rate limit: {args.probe_rate} requests/second")
         print(Fore.CYAN + f"Direct test: {len(urls)} URL(s), variants: "
               + ", ".join(sorted(vuln_categories)) + (" (deep)" if vuln_deep else ""))
         if args.param:
@@ -178,6 +187,9 @@ def main():
         print(Fore.GREEN + f"\n{res['hits']} candidates -> {vuln_file}")
         for name, n in sorted(res["counts"].items()):
             print(Fore.MAGENTA + f"   {name}: {n}")
+        if findings:
+            verify = sum(1 for line in findings if "[VERIFY]" in line)
+            print(Fore.CYAN + f"   {verify} need manual verification, {len(findings) - verify} informational")
         for line in findings[:30]:
             print(Fore.WHITE + "  " + line)
         if not findings:
@@ -205,8 +217,8 @@ def main():
     try:
         
         logging.info("Checking required tools...")
-        check_required_tools()
-        logging.info("All required tools are available.")
+        check_required_tools(steps or {1, 2, 3, 4, 5, 7})
+        logging.info("Required tools for the selected steps are available.")
 
         
         output_dir = args.output_dir
@@ -300,7 +312,8 @@ def main():
         logging.info("Starting reconnaissance process...")
         run_recon(args.target, output_dir, secretfinder_script, nuclei_templates, args.concurrency,
                   args.with_nuclei, not args.no_osint, not args.no_katana,
-                  args.profile, args.resume, steps, vuln_categories, vuln_deep)
+                  args.profile, args.resume, steps, vuln_categories, vuln_deep,
+                  probe_rate=args.probe_rate, url_exclude=args.exclude)
         logging.info("Reconnaissance process completed.")
 
     except ScanInterrupted as e:

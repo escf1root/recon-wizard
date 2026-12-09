@@ -38,7 +38,9 @@
 - **Sensitive Data Detection**: Identifies potentially sensitive files and endpoints
 - **JavaScript Analysis**: Extracts and analyzes JavaScript files for hidden endpoints and secrets
 - **Vulnerability Scanning**: Performs targeted vulnerability scanning with `nuclei`
-- **Vulnerability Checks**: Pick variants (XSS, SQLi, SSTI, LFI, open redirect, CORS, CRLF, OAuth, deserialization) or `all`/`deep`, then get safe probe results plus a `oneliners.txt` playbook. Nuclei hits and probe candidates merge into `findings.txt`
+- **Vulnerability Checks**: Pick variants (XSS, HTML/header injection, SQLi, SSTI, LFI, open redirect, CORS, CRLF, OAuth, deserialization) or `all`/`deep`, then get safe probe results plus a `oneliners.txt` playbook. Nuclei hits and probe candidates merge into `findings.txt`
+- **Noise Filtering**: Drops `.js`/static/CDN assets, dead hosts, tracking-only parameters, and duplicate parameter shapes before Nuclei or native probes run
+- **Decision-Oriented Results**: `findings.txt` labels each candidate `[VERIFY]` (needs manual confirmation) or `[INFO]` (lead/hardening note)
 - **Direct URL Test**: `--test-url` checks a single link/parameter without rerunning recon
 - **Manual Targets**: Parameterized URLs grouped for IDOR, LFI, SSRF, command injection, GraphQL, race, upload, and serialized-data review
 ### 🧪 Payload Corpus
@@ -144,6 +146,16 @@ python3 main.py --continue-last
 
 When Ctrl+C interrupts a running command, choose `c` (continue with later stages), `s` (skip current stage), `p` (pause and resume later), or `q` (quit). An interrupted external command restarts from its beginning after resume. Completed vulnerability URLs are checkpointed in `vuln_candidates.txt.progress.json`. Keep project and results on persistent storage; copy `results/` with the same project version to resume elsewhere. Sudden power loss can lose the active tool's partial output; that tool stage may need to rerun.
 
+### Interpreting scan results
+
+- Reflected text alone is not proof of XSS. Probe output distinguishes a marker-only reflection from an active-looking HTML/script reflection; manually verify in a browser before reporting.
+- Header findings (`X-Forwarded-Host`, `Forwarded`, and deep-mode `Host`) are canary reflections, not confirmed cache poisoning. Confirm cache behavior and exploitability manually.
+- CORS findings require the scanner's test origin to be reflected with `Access-Control-Allow-Credentials: true`. Browser policy and actual sensitive responses still need manual validation.
+- JS secret matches are static pattern matches, not proof a credential is valid. Review `secret.txt`, confirm the value is not a placeholder, and validate safely with the asset owner.
+- JS fetch errors are inconclusive network failures. Inspect their exception-type counts and retry only reachable assets; a timeout is not a vulnerability.
+- Default Nuclei profile limits traffic to 5 requests/second, excludes selected intrusive/DoS/fuzz/bruteforce tags, and scans medium/high/critical severities. Template scans can still be noisy and may use OAST; run only with authorization. Use `-nt` for a custom template set.
+- `nuclei_targets.txt` is the filtered list actually scanned: live hosts plus in-scope application paths, excluding static assets and duplicate parameter shapes. `subdomain.txt`, `js_endpoints.txt`, and `vuln_targets.txt` are discovery leads, not vulnerability findings. Confirm each finding independently.
+
 For full recon, install the required tools listed below. Do not copy a Windows `.venv`, generated results, or Windows absolute paths to Kali; clone/export the source and install dependencies in Kali.
 
 ### 🧩 Installing Required Tools
@@ -184,11 +196,13 @@ Options:
                                 If not provided, default Nuclei templates are used.
   -c, --concurrency N           Parallel workers for JS analysis (default: 20)
   -p, --profile P               fast | balanced (default) | deep
-  --steps LIST                  Run only chosen steps, e.g. 1,2,3 (1-7; 7 = vuln checks)
-  --vuln LIST                   Vuln variants: xss,html_injection,ssrf,rce,graphql,sqli,ssti,lfi,open_redirect,cors,crlf,oauth,deserialization | all | deep
+  --steps LIST                  Run only chosen steps, e.g. 1,2,3 (1-7; 6 = Nuclei, 7 = safe probes)
+  --vuln LIST                   Vuln variants: xss,html_injection,ssrf,rce,graphql,sqli,ssti,lfi,open_redirect,cors,crlf,oauth,deserialization,header_injection | all | deep
   --test-url URL                Test a URL directly, skips recon (comma-separated)
-  --param NAME                  Only inject into this query parameter
-  --deep                        Use extended payload corpus (xss, redirect, lfi)
+  --param NAME                  Only inject into these query parameters (comma-separated)
+  --deep                        Use extended payload corpus (xss, redirect, lfi, extra headers)
+  --probe-rate N                Cap native probe traffic at N requests/second (0 = off)
+  --exclude REGEX               Drop matching URLs before Nuclei/probes (comma-separated)
   --resume                      Skip stages already finished (state.json)
   --resume-from DIR             Resume saved scan from DIR/state.json
   --continue-last               Find latest saved scan below current directory

@@ -42,8 +42,32 @@ Status: `[x]` complete, `[ ]` pending. Keep tasks small and update this file as 
 - [ ] Run `python -m compileall -q main.py recon_wizard tests`.
 - [ ] Run `python tests/test_core.py` and verify every test actually executes.
 - [ ] Run local-server direct-mode smoke for XSS/HTML and output files.
-- [x] Verify CLI help lists all 13 categories and `--deep`.
+- [x] Verify CLI help lists all 14 categories and `--deep`.
 - [ ] Review for absolute Windows paths, shell-specific assumptions, and Windows-only dependencies.
 - [ ] Verify clean-checkout install/test/run commands for Kali Linux; do not copy `.venv`, caches, or result files.
+
+## 6. Durable resume and interruption handling
+- [x] Persist scan configuration and active/completed stage state atomically.
+- [x] Add `--resume-from DIR` to restore saved target, selections, profile, and options.
+- [x] Add `--continue-last` to find the latest scan state below the current directory.
+- [x] Add Ctrl+C choices to external command and vulnerability stages.
+- [x] Checkpoint vulnerability findings as URLs complete.
+- [x] Save scan options atomically and clear downstream completion flags after an interrupted stage.
+- [ ] Add process-level integration tests for Ctrl+C, child cleanup, and resume from a copied result directory.
+- [ ] Validate kill/VM reboot recovery on Kali with real external tools installed.
 - [ ] Inspect `git diff` and `git status`; preserve unrelated/untracked user files.
 - [ ] Record verified outcome and remaining license/manual-test limits.
+
+## 7. False-positive and signal-quality upgrades
+- [x] Filter static/CDN/JS URLs, tracking-only parameters, and duplicate parameter shapes before Nuclei/probes.
+- [x] Build `nuclei_targets.txt` from live hosts plus in-scope application/JS endpoints; keep dead hosts out.
+- [x] Probe every meaningful query parameter, including valueless keys, with per-category priority ordering.
+- [x] Add bounded safe header probes (`X-Forwarded-Host`, `Forwarded`, `X-Host`, deep `Host`) with redirect/attribute evidence.
+- [x] Require executable XSS reflection context and inspect every raw occurrence.
+- [x] Require canary reflection plus credentials for CORS findings; expand deep origin variants.
+- [x] Classify JS fetch failures by HTTP status/timeout/SSL and add context lines to `secret.txt`.
+- [x] Label `findings.txt` entries `[VERIFY]`/`[INFO]` and sort high-signal candidates first.
+- [x] Checkpoint processed JS URLs in `secret.txt.progress.json` for resume.
+- [x] Add `--probe-rate` and `--exclude` controls, and check only tools required by selected steps.
+- [ ] End-to-end Kali run with real subfinder/httpx/katana/nuclei (operator-led, deferred).
+- [ ] Validate header-canary findings against a cache/proxy fixture to confirm accept/deny rules.

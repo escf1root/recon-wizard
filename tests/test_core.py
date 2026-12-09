@@ -30,6 +30,25 @@ def test_scan():
     assert "aws_access_key" in s and "/api/v1/users" in e and "/graphql" in e
 
 
+def test_generic_secret_confidence():
+    s, _ = scan_text('const token = "developmenttoken123";')
+    assert "generic_secret" not in s
+    s, _ = scan_text('const token = "a9K2mP7qR4vX8zB3nC6d";')
+    assert s["generic_secret"] == {"a9K2mP7qR4vX8zB3nC6d"}
+
+
+def test_xss_requires_executable_reflection_context():
+    from unittest.mock import patch
+    from recon_wizard.vuln_checks import probe_xss
+    url = "https://example.com/?q=x"
+    baseline = (200, {}, b"baseline")
+    encoded = (200, {}, b"&lt;script&gt;rwcanary()&lt;/script&gt;")
+    with patch("recon_wizard.vuln_checks._fetch", side_effect=[baseline, encoded]):
+        assert probe_xss(url) is None
+    with patch("recon_wizard.vuln_checks._fetch", side_effect=[baseline, (200, {}, b"q=rwcanary7f3a")]):
+        assert probe_xss(url) is None
+
+
 def test_classify_file_and_analyze_dedup():
     d = tempfile.mkdtemp()
     src = os.path.join(d, "u.txt")
@@ -133,7 +152,8 @@ def test_parse_steps():
 def test_variants_and_findings():
     from recon_wizard.menu import parse_variants
     all_cats = {"xss", "html_injection", "ssrf", "rce", "graphql", "sqli", "ssti",
-                "lfi", "open_redirect", "cors", "crlf", "oauth", "deserialization"}
+                "lfi", "open_redirect", "cors", "crlf", "oauth", "deserialization",
+                "header_injection"}
     assert parse_variants("") == (all_cats, False)
     assert parse_variants("deep") == (all_cats, True)
     assert parse_variants("1,3") == ({"xss", "ssrf"}, False)
@@ -142,7 +162,8 @@ def test_variants_and_findings():
     assert parse_variants("1 3 deep") == ({"xss", "ssrf"}, True)
     assert parse_variants("xss deep") == ({"xss"}, True)
     assert parse_variants("all deep") == (all_cats, True)
-    for bad in ("0", "14", "foo", "1,14"):
+    assert parse_variants("14") == ({"header_injection"}, False)
+    for bad in ("0", "15", "foo", "1,15"):
         assert parse_variants(bad) is None, bad
     from recon_wizard.vuln_checks import write_findings
     d = tempfile.mkdtemp()
@@ -157,7 +178,7 @@ def test_variants_and_findings():
 
 def test_vuln_helpers():
     from recon_wizard.vuln_checks import (
-        classify_targets, inject, in_scope, urls_with_params, write_playbook,
+        classify_targets, inject, in_scope, target_params, urls_with_params, write_playbook,
     )
     assert in_scope("a.example.com", "example.com")
     assert not in_scope("example.com.evil.com", "example.com")
@@ -165,6 +186,10 @@ def test_vuln_helpers():
     assert inject("https://x.com/a?b=1&c=2", "z", "c") == "https://x.com/a?b=1&c=z"
     assert inject("https://x.com/a?b=1", "z", "missing") is None
     assert inject("https://x.com/a", "x") is None
+    assert inject("https://x.com/a?flag&b=2", "z", "flag") == "https://x.com/a?flag=z&b=2"
+    assert target_params("https://x.com/a?utm_source=s&q=1&id=2", max_params=2) == ["q", "id"]
+    assert target_params("https://x.com/a?q=1&id=2", priority={"id"}, max_params=2) == ["id", "q"]
+    assert target_params("https://x.com/a", max_params=2) == []
     d = tempfile.mkdtemp()
     src = os.path.join(d, "u.txt")
     with open(src, "w") as f:
@@ -254,20 +279,30 @@ def test_vuln_probes_end_to_end():
             elif parts.path == "/oauth" and "redirect_uri" in q:
                 status, headers = 302, {"Location": q["redirect_uri"][0]}
             elif parts.path == "/reflect":
-                body = self.path.encode()
+                from urllib.parse import unquote
+                body = unquote(self.path).encode()
             elif parts.path == "/html":
                 from urllib.parse import unquote
                 body = unquote(self.path).encode()
             elif parts.path == "/sqli":
-                body = b"You have an error in your SQL syntax"
-            elif parts.path == "/ssti" and "1337" in q.get("q", [""])[0]:
-                body = b"9359"
+                values = " ".join(v for vals in q.values() for v in vals)
+                if "'" in values or '"' in values:
+                    body = b"You have an error in your SQL syntax"
+            elif parts.path == "/ssti":
+                if "1337*7" in q.get("q", [""])[0]:
+                    body = b"9359"
+                elif "1338*7" in q.get("q", [""])[0]:
+                    body = b"9366"
             elif parts.path == "/lfi" and "etc/passwd" in q.get("file", [""])[0]:
                 body = b"root:x:0:0:root:/root:/bin/bash"
             elif parts.path == "/crlf" and "X-Rw-Canary" in q.get("a", [""])[0]:
                 headers["X-Rw-Canary"] = "1"
+            elif parts.path == "/host" and self.headers.get("X-Forwarded-Host"):
+                body = ('<a href="https://%s/x">x</a>'
+                        % self.headers["X-Forwarded-Host"]).encode()
             if parts.path == "/cors" and self.headers.get("Origin"):
                 headers["Access-Control-Allow-Origin"] = self.headers["Origin"]
+                headers["Access-Control-Allow-Credentials"] = "true"
             self.send_response(status)
             for key, value in headers.items():
                 self.send_header(key, value)
@@ -290,11 +325,73 @@ def test_vuln_probes_end_to_end():
         assert "oauth" in cats(base + "/oauth?redirect_uri=x")
         assert "deserialization" in cats(base + "/serial?token=rO0ABXNyABCDEF")
         assert "crlf" in cats(base + "/crlf?a=x")
+        assert "header_injection" in cats(base + "/host?x=1")
         assert cats(base + "/plain?q=x") == set()
         assert check_url(base + "/plain?q=x", {"xss"}) == []
         assert check_url(base + "/plain?q=x", {"cors"}, deep=True) == []
     finally:
         srv.shutdown()
+
+
+def test_url_noise_filter():
+    from recon_wizard.classifier import filter_app_urls
+    d = tempfile.mkdtemp()
+    src, extra, out = (os.path.join(d, n) for n in ("u.txt", "e.txt", "t.txt"))
+    with open(src, "w") as f:
+        f.write("https://a.example.com/app?id=1\n"
+                "https://a.example.com/static/js/app.js?v=2\n"
+                "https://a.example.com/cdn-cgi/challenge-platform/x\n"
+                "https://a.example.com/app?id=1&id=2\n"
+                "https://a.example.com/logo.png?id=1\n"
+                "https://evil.com/x?id=1\n")
+    with open(extra, "w") as f:
+        f.write("https://a.example.com/api/v1/users\n"
+                "https://a.example.com/app?id=1\n")
+    assert filter_app_urls(src, out, "example.com", extra_files=[extra]) == 2
+    lines = open(out, encoding="utf-8").read().splitlines()
+    assert "https://a.example.com/app?id=1" in lines
+    assert "https://a.example.com/api/v1/users" in lines
+    assert filter_app_urls(src, out, "example.com", exclude="api") == 1
+    assert filter_app_urls(src, out, "example.com", live_hosts={"a.example.com"}) == 1
+    assert filter_app_urls(src, out, "example.com", live_hosts={"dead.example.com"}) == 0
+    assert filter_app_urls(os.path.join(d, "missing.txt"), out) == 0
+
+
+def test_js_analyzer_resume():
+    from unittest.mock import patch
+    import recon_wizard.js_analyzer as ja
+    d = tempfile.mkdtemp()
+    secret, eps = os.path.join(d, "s.txt"), os.path.join(d, "e.txt")
+    body = b'var k="AKIAABCDEFGHIJKLMNOP"; fetch("/api/v1/users")'
+    urls = ["https://x/1.js", "https://x/2.js"]
+    with patch.object(ja, "_fetch", return_value=body):
+        first = ja.analyze(urls, secret, eps, 2)
+        assert first["unique"] == 1
+        assert open(eps, encoding="utf-8").read().strip() == "https://x/api/v1/users"
+        second = ja.analyze(urls, secret, eps, 2, resume=True)
+    assert second["unique"] == 0  # checkpoint skipped completed URLs
+
+
+def test_write_findings_confidence():
+    from recon_wizard.vuln_checks import write_findings
+    d = tempfile.mkdtemp()
+    vuln, out = os.path.join(d, "v.txt"), os.path.join(d, "f.txt")
+    with open(vuln, "w") as f:
+        f.write("[xss] https://a.example.com/y?q=1 | reflected\n"
+                "[oauth] https://a.example.com/o | info: state parameter missing\n"
+                "[deserialization] https://a.example.com/t | info: java serialized value\n")
+    lines = write_findings(out, None, vuln)
+    assert lines[0].startswith("[probe] [VERIFY] [xss]")
+    assert lines[1].startswith("[probe] [INFO]")
+    assert lines[2].startswith("[probe] [INFO]")
+
+
+def test_probe_rate_pacing():
+    from recon_wizard.vuln_checks import configure_rate
+    configure_rate(0)
+    configure_rate(10)
+    configure_rate(None)
+    configure_rate(0)
 
 
 if __name__ == "__main__":
