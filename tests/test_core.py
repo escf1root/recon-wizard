@@ -72,13 +72,53 @@ def test_normalize_target():
 
 
 def test_state_resume():
-    from recon_wizard.state import State
+    from recon_wizard.state import State, load_config
     path = os.path.join(tempfile.mkdtemp(), "state.json")
     s = State(path)
     s.done("httpx")
     assert State(path, resume=True).skip("httpx")
     assert not State(path, resume=False).skip("httpx")
     assert not State(path, resume=True).skip("uro")
+    s.start("katana")
+    s.save_config({"target": "example.com", "steps": [1, 2, 7]})
+    assert State(path, resume=True).data["running"] == "katana"
+    assert load_config(os.path.dirname(path))["target"] == "example.com"
+    s.done("katana")
+    assert State(path, resume=True).skip("katana")
+
+
+def test_resume_reopens_incomplete_stages():
+    from recon_wizard.state import State
+    path = os.path.join(tempfile.mkdtemp(), "state.json")
+    s = State(path)
+    s.done("subdomains")
+    s.done("httpx")
+    s.start("wayback")
+    s.reopen_incomplete()
+    resumed = State(path, resume=True)
+    assert resumed.skip("subdomains") and resumed.skip("httpx")
+    assert not resumed.skip("wayback") and not resumed.skip("uro")
+
+
+def test_interrupt_choices():
+    from recon_wizard.recon import _interrupt_choice
+    from unittest.mock import patch
+    for text, expected in (("c", "continue"), ("s", "skip"), ("p", "pause"), ("q", "quit")):
+        with patch("builtins.input", return_value=text):
+            assert _interrupt_choice() == expected
+
+
+def test_resumable_probe_output():
+    from recon_wizard.vuln_checks import run_checks
+    from unittest.mock import patch
+    path = os.path.join(tempfile.mkdtemp(), "findings.txt")
+    url = "http://127.0.0.1:1/?x=1"
+    with patch("recon_wizard.vuln_checks.check_url", return_value=[("xss", "test evidence")]):
+        run_checks([url], path, categories={"xss"}, concurrency=1)
+        run_checks([url], path, categories={"xss"}, concurrency=1, resume=True)
+    lines = open(path, encoding="utf-8").read().splitlines()
+    assert lines == ["# Safe probe results. Verify manually before reporting.",
+                     f"[xss] {url} | test evidence"]
 
 
 def test_parse_steps():

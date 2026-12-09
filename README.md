@@ -134,6 +134,16 @@ To check a URL directly, use only an authorized target. `--test-url` skips the r
 python3 main.py --test-url 'https://AUTHORIZED-TARGET/path?id=1' --vuln xss,sqli --param id --output-dir ./results
 ```
 
+Scans save selections and stage checkpoints in `<output-dir>/state.json`. To continue after a shutdown, reopen the VM and run:
+
+```bash
+python3 main.py --resume-from ./results
+# Or find the latest state.json below the current directory:
+python3 main.py --continue-last
+```
+
+When Ctrl+C interrupts a running command, choose `c` (continue with later stages), `s` (skip current stage), `p` (pause and resume later), or `q` (quit). An interrupted external command restarts from its beginning after resume. Completed vulnerability URLs are checkpointed in `vuln_candidates.txt.progress.json`. Keep project and results on persistent storage; copy `results/` with the same project version to resume elsewhere. Sudden power loss can lose the active tool's partial output; that tool stage may need to rerun.
+
 For full recon, install the required tools listed below. Do not copy a Windows `.venv`, generated results, or Windows absolute paths to Kali; clone/export the source and install dependencies in Kali.
 
 ### 🧩 Installing Required Tools
@@ -180,6 +190,8 @@ Options:
   --param NAME                  Only inject into this query parameter
   --deep                        Use extended payload corpus (xss, redirect, lfi)
   --resume                      Skip stages already finished (state.json)
+  --resume-from DIR             Resume saved scan from DIR/state.json
+  --continue-last               Find latest saved scan below current directory
   --with-nuclei                 Run Nuclei without prompt (implied by -nt)
   --no-osint                    Skip passive OSINT subdomain APIs
   --no-katana                   Skip Katana crawling

@@ -38,9 +38,10 @@ logging.basicConfig(
 
 from recon_wizard.utils import clear_screen, print_3d_banner, print_author_banner, is_valid_domain, normalize_target
 from recon_wizard.checks import check_required_tools
-from recon_wizard.recon import run_recon
+from recon_wizard.recon import run_recon, ScanInterrupted
 from recon_wizard.menu import interactive_menu, parse_steps, parse_variants
 from recon_wizard.vuln_checks import VULN_CATEGORIES, run_checks, write_findings
+from recon_wizard.state import load_config
 
 def print_colored_help():
     print(Fore.CYAN + Style.BRIGHT + "Automated Reconnaissance Tool")
@@ -56,7 +57,9 @@ def print_colored_help():
     print(Fore.GREEN + "  -nt, --nuclei-templates PATH" + Fore.WHITE + "\tPath to custom Nuclei templates directory.")
     print(Fore.WHITE + "\t\t\t\tIf not provided, default Nuclei templates are used.")
     print(Fore.GREEN + "  -p, --profile P" + Fore.WHITE + "\t\t\tfast | balanced (default) | deep")
-    print(Fore.GREEN + "  --resume" + Fore.WHITE + "\t\t\tSkip stages already finished in output dir (state.json)")
+    print(Fore.GREEN + "  --resume" + Fore.WHITE + "\t\t\tResume using state.json in output dir")
+    print(Fore.GREEN + "  --resume-from DIR" + Fore.WHITE + "\t\tContinue saved scan using DIR/state.json settings")
+    print(Fore.GREEN + "  --continue-last" + Fore.WHITE + "\t\tFind latest results/state.json in current directory and resume")
     print(Fore.GREEN + "  --steps LIST" + Fore.WHITE + "\t\t\tRun only chosen steps, e.g. 1,2,3 (1-7; 7 = vuln checks)")
     print(Fore.GREEN + "  --vuln LIST" + Fore.WHITE + "\t\t\tVuln variants: xss,html_injection,ssrf,rce,graphql,sqli,ssti,lfi,open_redirect,cors,crlf,oauth,deserialization | all | deep")
     print(Fore.GREEN + "  --test-url URL" + Fore.WHITE + "\t\t\tTest a URL directly, skips recon (comma-separated)")
@@ -92,6 +95,8 @@ def main():
     parser.add_argument('--no-katana', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('-p', '--profile', choices=['fast', 'balanced', 'deep'], default='balanced', help=argparse.SUPPRESS)
     parser.add_argument('--resume', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--resume-from', metavar='DIR', help=argparse.SUPPRESS)
+    parser.add_argument('--continue-last', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--steps', help=argparse.SUPPRESS)
     parser.add_argument('--vuln', help=argparse.SUPPRESS)
     parser.add_argument('--test-url', help=argparse.SUPPRESS)
@@ -100,6 +105,41 @@ def main():
     parser.add_argument('-nt', '--nuclei-templates', help=argparse.SUPPRESS)
 
     args = parser.parse_args()
+
+    if args.continue_last:
+        candidates = []
+        for root, dirs, files in os.walk(os.getcwd()):
+            dirs[:] = [d for d in dirs if d not in {".git", ".venv", "__pycache__"}]
+            if "state.json" in files:
+                path = os.path.join(root, "state.json")
+                candidates.append((os.path.getmtime(path), os.path.dirname(path)))
+        if not candidates:
+            parser.error("No state.json found under the current directory")
+        args.resume_from = max(candidates)[1]
+
+    if args.resume_from:
+        args.output_dir = args.resume_from
+        args.resume = True
+        saved = load_config(args.output_dir)
+        raw_target = args.target or args.url or saved.get("target")
+        if not raw_target:
+            parser.error("No saved target found; pass --target with --resume-from DIR")
+        args.target = raw_target
+        args.target = args.target or saved.get("target")
+        args.profile = saved.get("profile", args.profile)
+        args.steps = args.steps or ",".join(map(str, saved.get("steps", [])))
+        saved_cats = saved.get("vuln_categories", [])
+        if not args.vuln and saved_cats:
+            args.vuln = ",".join(saved_cats)
+        args.deep = args.deep or saved.get("vuln_deep", False)
+        args.with_nuclei = args.with_nuclei or saved.get("with_nuclei", False)
+        args.no_osint = args.no_osint or not saved.get("osint", True)
+        args.no_katana = args.no_katana or not saved.get("use_katana", True)
+        args.concurrency = args.concurrency if args.concurrency != 20 else saved.get("concurrency", 20)
+        saved_templates = saved.get("nuclei_templates")
+        saved_secretfinder = saved.get("secretfinder_script")
+        args.nuclei_templates = args.nuclei_templates or (saved_templates if saved_templates and os.path.exists(saved_templates) else None)
+        args.secretfinder_path = args.secretfinder_path or (saved_secretfinder if saved_secretfinder and os.path.exists(saved_secretfinder) else None)
 
     raw_target = args.target or args.url
     vuln_categories, vuln_deep = set(VULN_CATEGORIES), False
@@ -115,6 +155,8 @@ def main():
         steps = parse_steps(args.steps)
         if not steps:
             parser.error("--steps must be numbers 1-7, e.g. --steps 1,2,3")
+    elif args.resume_from and saved.get("steps"):
+        steps = set(saved["steps"])
     if args.test_url:
         urls = [u.strip() for u in args.test_url.split(",") if u.strip()]
         bad = [u for u in urls
@@ -260,6 +302,10 @@ def main():
                   args.with_nuclei, not args.no_osint, not args.no_katana,
                   args.profile, args.resume, steps, vuln_categories, vuln_deep)
         logging.info("Reconnaissance process completed.")
+
+    except ScanInterrupted as e:
+        print(Fore.YELLOW + f"Scan paused at '{e}'. Resume with: python3 main.py --resume-from \"{output_dir}\"")
+        sys.exit(2)
 
     except KeyboardInterrupt:
         print("\n\n" + Fore.YELLOW + " Process interrupted by user (Ctrl+C)")

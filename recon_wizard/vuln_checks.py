@@ -4,6 +4,7 @@ Probes are single-request checks unless marked deep. They run only on hosts
 inside the target scope. Categories follow the local playbooks in *.md.
 """
 import os
+import json
 import re
 import ssl
 import time
@@ -48,6 +49,9 @@ VULN_CATEGORIES = {
     "crlf": "CRLF header injection",
     "oauth": "OAuth redirect_uri / state / PKCE",
     "deserialization": "Serialized data fingerprint",
+    "ssrf": "Server-side request forgery (manual validation)",
+    "rce": "Command injection (manual validation)",
+    "graphql": "GraphQL endpoint (manual introspection)",
 }
 
 IDOR_PARAMS = {
@@ -405,22 +409,79 @@ def check_url(url, categories=None, deep=False, param=None):
 
 
 def run_checks(urls, out_path, categories=None, deep=False, param=None,
-               concurrency=8, on_progress=None):
-    """Probe urls concurrently, write candidates file, return per-category counts."""
+               concurrency=8, on_progress=None, interrupt_event=None, resume=False):
+    """Probe URLs and checkpoint each completed URL's findings to disk."""
     counts, hits = {}, []
+    progress_path = out_path + ".progress.json"
+    os.makedirs(os.path.dirname(os.path.abspath(progress_path)), exist_ok=True)
+    completed_urls = set()
+    if not resume:
+        fd, temp = __import__("tempfile").mkstemp(prefix=".progress-", dir=os.path.dirname(os.path.abspath(progress_path)))
+        with os.fdopen(fd, "w", encoding="utf-8") as progress:
+            json.dump([], progress)
+            progress.flush()
+            os.fsync(progress.fileno())
+        os.replace(temp, progress_path)
+    if resume and os.path.exists(progress_path):
+        try:
+            with open(progress_path, encoding="utf-8") as f:
+                completed_urls = set(json.load(f))
+        except (OSError, ValueError, TypeError):
+            completed_urls = set()
+    urls = list(dict.fromkeys(url for url in urls if url not in completed_urls))
+    if not urls:
+        if not os.path.exists(out_path):
+            with open(out_path, "w", encoding="utf-8") as f:
+                f.write("# Safe probe results. Verify manually before reporting.\n")
+        return {"counts": counts, "hits": 0}
+    existing = set()
+    if resume and os.path.exists(out_path):
+        with open(out_path, encoding="utf-8", errors="replace") as f:
+            existing = {line.strip() for line in f if line.strip() and not line.startswith("#")}
+    out = open(out_path, "a" if resume else "w", encoding="utf-8")
+    if not resume or not os.path.exists(out_path) or os.path.getsize(out_path) == 0:
+        out.write("# Safe probe results. Verify manually before reporting.\n")
+        out.flush()
     with ThreadPoolExecutor(max_workers=concurrency) as pool:
         futures = {pool.submit(check_url, u, categories, deep, param): u for u in urls}
-        for i, future in enumerate(as_completed(futures), 1):
-            url = futures[future]
-            for name, evidence in future.result():
-                counts[name] = counts.get(name, 0) + 1
-                hits.append((name, url, evidence))
-            if on_progress:
-                on_progress(i, len(urls), url)
-    with open(out_path, "w", encoding="utf-8") as f:
-        f.write("# Safe probe results. Verify manually before reporting.\n")
-        for name, url, evidence in sorted(hits):
-            f.write(f"[{name}] {url} | {evidence}\n")
+        try:
+            completed = as_completed(futures)
+            for i, future in enumerate(completed, 1):
+                if interrupt_event is not None and interrupt_event.is_set():
+                    for pending in futures:
+                        pending.cancel()
+                    raise KeyboardInterrupt
+                url = futures[future]
+                for name, evidence in future.result():
+                    counts[name] = counts.get(name, 0) + 1
+                    hits.append((name, url, evidence))
+                    line = f"[{name}] {url} | {evidence}"
+                    if line not in existing:
+                        out.write(line + "\n")
+                        existing.add(line)
+                out.flush()
+                if on_progress:
+                    on_progress(i, len(urls), url)
+                completed_urls.add(url)
+                fd, temp = __import__("tempfile").mkstemp(prefix=".progress-", dir=os.path.dirname(os.path.abspath(progress_path)))
+                try:
+                    with os.fdopen(fd, "w", encoding="utf-8") as progress:
+                        json.dump(sorted(completed_urls), progress)
+                        progress.flush()
+                        os.fsync(progress.fileno())
+                    os.replace(temp, progress_path)
+                except BaseException:
+                    try:
+                        os.unlink(temp)
+                    except OSError:
+                        pass
+                    raise
+        except KeyboardInterrupt:
+            for future in futures:
+                future.cancel()
+            out.close()
+            raise
+    out.close()
     return {"counts": counts, "hits": len(hits)}
 
 
