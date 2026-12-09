@@ -16,35 +16,42 @@ You should have received a copy of the MIT License
 along with this program. If not, see <https://opensource.org/licenses/MIT >.
 """
 import os
+import sys
 import subprocess
 import shutil
 from colorama import Fore, Style
 
+def find_httpx():
+    """Return path of ProjectDiscovery httpx, or None.
+
+    Kali ships it as `httpx-toolkit`; plain `httpx` is often the Python CLI.
+    Every candidate is verified, never trusted by name.
+    """
+    home_go = os.path.join(os.path.expanduser('~'), 'go', 'bin', 'httpx')
+    candidates = [shutil.which('httpx-toolkit'), home_go, '/go/bin/httpx',
+                  '/usr/local/bin/httpx', shutil.which('httpx'), '/usr/bin/httpx']
+    seen = set()
+    for path in candidates:
+        if not path or path in seen or not os.path.isfile(path):
+            continue
+        seen.add(path)
+        try:
+            r = subprocess.run([path, '-version'], capture_output=True, text=True, timeout=10)
+        except (subprocess.SubprocessError, OSError):
+            continue
+        if 'projectdiscovery' in (r.stdout + r.stderr).lower():
+            return path
+    return None
+
+
 def check_tool(tool_name):
     if tool_name == 'httpx':
-        system_paths = ['/usr/bin/httpx', '/usr/local/bin/httpx', '/go/bin/httpx']
-        for path in system_paths:
-            if os.path.exists(path):
-                print(Fore.GREEN + f"✅ {tool_name} (ProjectDiscovery)")
-                return True
-        tool_path = shutil.which(tool_name)
-        if tool_path:
-            try:
-                result = subprocess.run(
-                    [tool_path, '-version'],
-                    capture_output=True,
-                    text=True,
-                    timeout=2
-                )
-                if 'projectdiscovery' in result.stdout.lower() or 'projectdiscovery' in result.stderr.lower():
-                    print(Fore.GREEN + f"✅ {tool_name} (ProjectDiscovery)")
-                    return True
-                else:
-                    print(Fore.YELLOW + f"⚠️  {tool_name} - Found Python version, need ProjectDiscovery Go version")
-                    return False
-            except:
-                pass
-        print(Fore.RED + f"❌ {tool_name} - NOT FOUND (need ProjectDiscovery version)")
+        path = find_httpx()
+        if path:
+            print(Fore.GREEN + f"✅ httpx (ProjectDiscovery): {path}")
+            return True
+        print(Fore.RED + "❌ httpx - ProjectDiscovery version NOT FOUND "
+              "(Kali: sudo apt install httpx-toolkit, or go install ...httpx@latest)")
         return False
     tool_path = shutil.which(tool_name)
     if tool_path:
@@ -58,7 +65,7 @@ def check_required_tools():
     print(Fore.MAGENTA + Style.BRIGHT + "🔍 Step 1: Checking Required Tools")
     print(Fore.MAGENTA + "-" * 70)
     
-    required_tools = ['subfinder', 'httpx', 'waybackurls', 'uro', 'nuclei', 'python3']
+    required_tools = ['subfinder', 'httpx', 'waybackurls', 'uro', 'nuclei']
     
     all_found = True
     for tool in required_tools:

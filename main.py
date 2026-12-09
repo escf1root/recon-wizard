@@ -35,21 +35,27 @@ logging.basicConfig(
     ]
 )
 
-from recon_wizard.utils import clear_screen, print_3d_banner, print_author_banner, is_valid_domain
+from recon_wizard.utils import clear_screen, print_3d_banner, print_author_banner, is_valid_domain, normalize_target
 from recon_wizard.checks import check_required_tools
 from recon_wizard.recon import run_recon
 
 def print_colored_help():
     print(Fore.CYAN + Style.BRIGHT + "Automated Reconnaissance Tool")
     print("\n" + Fore.YELLOW + "Usage:")
-    print(Fore.WHITE + "  python3 main.py -t <domain> [OPTIONS]\n")
+    print(Fore.WHITE + "  python3 main.py <link> [OPTIONS]   (e.g. https://example.com or example.com)\n")
 
     print(Fore.YELLOW + "Options:")
     print(Fore.GREEN + "  -t, --target TARGET" + Fore.WHITE + "\t\tTarget domain to scan (e.g., example.com)")
     print(Fore.GREEN + "  -o, --output-dir OUTPUT_DIR" + Fore.WHITE + "\tDirectory to save results (default: ./results)")
-    print(Fore.GREEN + "  -sf, --secretfinder-path PATH" + Fore.WHITE + "\tPath to SecretFinder.py script (default: ./SecretFinder.py)")
+    print(Fore.GREEN + "  -sf, --secretfinder-path PATH" + Fore.WHITE + "\tPath to SecretFinder.py script (optional; built-in analyzer if omitted)")
+    print(Fore.GREEN + "  -c, --concurrency N" + Fore.WHITE + "\t\tParallel workers for JS analysis (default: 20)")
     print(Fore.GREEN + "  -nt, --nuclei-templates PATH" + Fore.WHITE + "\tPath to custom Nuclei templates directory.")
     print(Fore.WHITE + "\t\t\t\tIf not provided, default Nuclei templates are used.")
+    print(Fore.GREEN + "  -p, --profile P" + Fore.WHITE + "\t\t\tfast | balanced (default) | deep")
+    print(Fore.GREEN + "  --resume" + Fore.WHITE + "\t\t\tSkip stages already finished in output dir (state.json)")
+    print(Fore.GREEN + "  --with-nuclei" + Fore.WHITE + "\t\t\tRun Nuclei scan (no prompt; implied by -nt)")
+    print(Fore.GREEN + "  --no-osint" + Fore.WHITE + "\t\t\tSkip passive OSINT subdomain APIs")
+    print(Fore.GREEN + "  --no-katana" + Fore.WHITE + "\t\t\tSkip Katana crawling")
     print(Fore.GREEN + "  -h, --help" + Fore.WHITE + "\t\t\tShow this help message and exit\n")
 
     print(Fore.MAGENTA + "Example:")
@@ -62,12 +68,24 @@ def main():
         sys.exit(0)
 
     parser = argparse.ArgumentParser(add_help=False)  
-    parser.add_argument('-t', '--target', required=True, help=argparse.SUPPRESS)
+    parser.add_argument('url', nargs='?', help=argparse.SUPPRESS)
+    parser.add_argument('-t', '--target', help=argparse.SUPPRESS)
     parser.add_argument('-o', '--output-dir', default='./results', help=argparse.SUPPRESS)
-    parser.add_argument('-sf', '--secretfinder-path', default='./SecretFinder.py', help=argparse.SUPPRESS)
+    parser.add_argument('-sf', '--secretfinder-path', default=None, help=argparse.SUPPRESS)
+    parser.add_argument('-c', '--concurrency', type=int, default=20, help=argparse.SUPPRESS)
+    parser.add_argument('--with-nuclei', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--no-osint', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('--no-katana', action='store_true', help=argparse.SUPPRESS)
+    parser.add_argument('-p', '--profile', choices=['fast', 'balanced', 'deep'], default='balanced', help=argparse.SUPPRESS)
+    parser.add_argument('--resume', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('-nt', '--nuclei-templates', help=argparse.SUPPRESS)
 
     args = parser.parse_args()
+
+    raw_target = args.target or args.url
+    if not raw_target:
+        parser.error("target link required: python3 main.py <link>")
+    args.target = normalize_target(raw_target)
 
     
     if not is_valid_domain(args.target):
@@ -114,10 +132,12 @@ def main():
 
         
         secretfinder_path_arg = args.secretfinder_path
+        secretfinder_script = None
         logging.info(f"Validating SecretFinder script path: {secretfinder_path_arg}")
 
-        
-        if os.path.isfile(secretfinder_path_arg):
+        if secretfinder_path_arg is None:
+            print(Fore.YELLOW + "ℹ️  Using built-in JS analyzer (no SecretFinder)")
+        elif os.path.isfile(secretfinder_path_arg):
             
             secretfinder_script = secretfinder_path_arg
             logging.info(f"SecretFinder script provided directly: {secretfinder_script}")
@@ -148,8 +168,9 @@ def main():
             logging.critical(error_msg)
             sys.exit(1)
 
-        logging.info(f"SecretFinder script validated: {secretfinder_script}")
-        print(Fore.GREEN + f"✅ SecretFinder script: {secretfinder_script}")
+        if secretfinder_script:
+            logging.info(f"SecretFinder script validated: {secretfinder_script}")
+            print(Fore.GREEN + f"✅ SecretFinder script: {secretfinder_script}")
 
         
         nuclei_templates = args.nuclei_templates
@@ -176,7 +197,9 @@ def main():
 
         
         logging.info("Starting reconnaissance process...")
-        run_recon(args.target, output_dir, secretfinder_script, nuclei_templates)
+        run_recon(args.target, output_dir, secretfinder_script, nuclei_templates, args.concurrency,
+                  args.with_nuclei, not args.no_osint, not args.no_katana,
+                  args.profile, args.resume)
         logging.info("Reconnaissance process completed.")
 
     except KeyboardInterrupt:

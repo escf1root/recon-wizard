@@ -79,7 +79,7 @@ This script is **designed and tested to work with specific versions** of Go-base
 | `subfinder`    | Subdomain discovery        | `go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest` |
 | `httpx`        | HTTP toolkit               | `go install github.com/projectdiscovery/httpx/cmd/httpx@latest`            |
 | `waybackurls`  | Archive URL fetcher        | `go install github.com/tomnomnom/waybackurls@latest`                       |
-| `uro`          | URL deduplication          | `go install github.com/lc/uro@latest`                                      |
+| `uro`          | URL deduplication          | `pip install uro`                                                          |
 | `nuclei`       | Vulnerability scanner      | `go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest`       |
 | `katana`       | Web crawler (v1.1.0)       | `go install github.com/projectdiscovery/katana/cmd/katana@v1.1.0`          |
 | `SecretFinder` | JavaScript secrets scanner | `git clone https://github.com/m4ll0k/SecretFinder`                         |
@@ -118,7 +118,7 @@ go install github.com/projectdiscovery/katana/cmd/katana@v1.1.0
 go install github.com/projectdiscovery/subfinder/v2/cmd/subfinder@latest
 go install github.com/projectdiscovery/httpx/cmd/httpx@latest
 go install github.com/tomnomnom/waybackurls@latest
-go install github.com/lc/uro@latest
+pip install uro
 go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 
 ```
@@ -129,18 +129,24 @@ go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 Automated Reconnaissance Tool
 
 Usage:
-  python3 main.py -t <domain> [OPTIONS]
+  python3 main.py <link> [OPTIONS]   (e.g. https://example.com or example.com)
 
 Options:
-  -t, --target TARGET           Target domain to scan (e.g., example.com)
+  -t, --target TARGET           Optional alias for <link>
   -o, --output-dir OUTPUT_DIR   Directory to save results (default: ./results)
-  -sf, --secretfinder-path PATH Path to SecretFinder.py script (default: ./SecretFinder.py)
+  -sf, --secretfinder-path PATH Optional SecretFinder.py (built-in JS analyzer if omitted)
   -nt, --nuclei-templates PATH  Path to custom Nuclei templates directory.
                                 If not provided, default Nuclei templates are used.
+  -c, --concurrency N           Parallel workers for JS analysis (default: 20)
+  -p, --profile P               fast | balanced (default) | deep
+  --resume                      Skip stages already finished (state.json)
+  --with-nuclei                 Run Nuclei without prompt (implied by -nt)
+  --no-osint                    Skip passive OSINT subdomain APIs
+  --no-katana                   Skip Katana crawling
   -h, --help                    Show this help message and exit
 
 Example:
-  python3 main.py -t example.com -o ./domain -sf /home/kali/secretfinder/ -nt /home/kali/nuclei-templates
+  python3 main.py https://example.com -o ./domain -sf /home/kali/secretfinder/ -nt /home/kali/nuclei-templates
 ```
 
 ## 📦 Termux users
@@ -202,7 +208,7 @@ git clone https://github.com/escf1root/recon-wizard.git
 cd recon-wizard
 
 Usage:
-python3 main.py -t example.com -o ./domain -sf /data/data/com.termux/files/home/secretfinder/ 
+python3 main.py https://example.com -o ./domain -sf /data/data/com.termux/files/home/secretfinder/ 
 ```
 
 
