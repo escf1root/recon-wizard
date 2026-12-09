@@ -27,6 +27,23 @@ Thumbs.db
 # IDE
 .vscode/
 .idea/
+
+# Local research/playbook notes; keep private reference material out of GitHub.
+/ai.md
+/file-upload.md
+/idor.md
+/insecure-deserialization.md
+/oauth.md
+/open-redirect.md
+/osint-method.md
+/osint.md
+/parameter-pollution.md
+/race-condition.md
+/rce.md
+/req-smuggle.md
+/sql-injection.md
+/ssti.md
+
 .projectmem/events.jsonl
 .projectmem/watch.pid
 .projectmem/watch.log

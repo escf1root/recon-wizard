@@ -20,6 +20,7 @@ import os
 import sys
 import argparse
 import logging
+from urllib.parse import urlsplit
 from colorama import init, Fore, Style
 
 
@@ -38,7 +39,8 @@ logging.basicConfig(
 from recon_wizard.utils import clear_screen, print_3d_banner, print_author_banner, is_valid_domain, normalize_target
 from recon_wizard.checks import check_required_tools
 from recon_wizard.recon import run_recon
-from recon_wizard.menu import interactive_menu, parse_steps
+from recon_wizard.menu import interactive_menu, parse_steps, parse_variants
+from recon_wizard.vuln_checks import VULN_CATEGORIES, run_checks, write_findings
 
 def print_colored_help():
     print(Fore.CYAN + Style.BRIGHT + "Automated Reconnaissance Tool")
@@ -55,7 +57,11 @@ def print_colored_help():
     print(Fore.WHITE + "\t\t\t\tIf not provided, default Nuclei templates are used.")
     print(Fore.GREEN + "  -p, --profile P" + Fore.WHITE + "\t\t\tfast | balanced (default) | deep")
     print(Fore.GREEN + "  --resume" + Fore.WHITE + "\t\t\tSkip stages already finished in output dir (state.json)")
-    print(Fore.GREEN + "  --steps LIST" + Fore.WHITE + "\t\t\tRun only chosen steps, e.g. 1,2,3 (1-6)")
+    print(Fore.GREEN + "  --steps LIST" + Fore.WHITE + "\t\t\tRun only chosen steps, e.g. 1,2,3 (1-7; 7 = vuln checks)")
+    print(Fore.GREEN + "  --vuln LIST" + Fore.WHITE + "\t\t\tVuln variants: xss,html_injection,ssrf,rce,graphql,sqli,ssti,lfi,open_redirect,cors,crlf,oauth,deserialization | all | deep")
+    print(Fore.GREEN + "  --test-url URL" + Fore.WHITE + "\t\t\tTest a URL directly, skips recon (comma-separated)")
+    print(Fore.GREEN + "  --param NAME" + Fore.WHITE + "\t\t\tOnly inject into this query parameter")
+    print(Fore.GREEN + "  --deep" + Fore.WHITE + "\t\t\tUse extended payload corpus (xss, redirect, lfi)")
     print(Fore.GREEN + "  --with-nuclei" + Fore.WHITE + "\t\t\tRun Nuclei scan (no prompt; implied by -nt)")
     print(Fore.GREEN + "  --no-osint" + Fore.WHITE + "\t\t\tSkip passive OSINT subdomain APIs")
     print(Fore.GREEN + "  --no-katana" + Fore.WHITE + "\t\t\tSkip Katana crawling")
@@ -87,22 +93,63 @@ def main():
     parser.add_argument('-p', '--profile', choices=['fast', 'balanced', 'deep'], default='balanced', help=argparse.SUPPRESS)
     parser.add_argument('--resume', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('--steps', help=argparse.SUPPRESS)
+    parser.add_argument('--vuln', help=argparse.SUPPRESS)
+    parser.add_argument('--test-url', help=argparse.SUPPRESS)
+    parser.add_argument('--param', help=argparse.SUPPRESS)
+    parser.add_argument('--deep', action='store_true', help=argparse.SUPPRESS)
     parser.add_argument('-nt', '--nuclei-templates', help=argparse.SUPPRESS)
 
     args = parser.parse_args()
 
     raw_target = args.target or args.url
+    vuln_categories, vuln_deep = set(VULN_CATEGORIES), False
+    if args.vuln:
+        parsed = parse_variants(args.vuln)
+        if not parsed:
+            parser.error("--vuln must be a supported category, all, or deep")
+        vuln_categories, vuln_deep = parsed
+    if args.deep:
+        vuln_deep = True
     steps = None
     if args.steps:
         steps = parse_steps(args.steps)
         if not steps:
-            parser.error("--steps must be numbers 1-6, e.g. --steps 1,2,3")
+            parser.error("--steps must be numbers 1-7, e.g. --steps 1,2,3")
+    if args.test_url:
+        urls = [u.strip() for u in args.test_url.split(",") if u.strip()]
+        bad = [u for u in urls
+               if urlsplit(u).scheme not in ("http", "https") or not urlsplit(u).hostname]
+        if not urls or bad:
+            print(Fore.RED + f"Invalid --test-url: {bad or args.test_url!r}")
+            sys.exit(1)
+        os.makedirs(args.output_dir, exist_ok=True)
+        vuln_file = os.path.join(args.output_dir, "vuln_candidates.txt")
+        findings_file = os.path.join(args.output_dir, "findings.txt")
+        print(Fore.CYAN + f"Direct test: {len(urls)} URL(s), variants: "
+              + ", ".join(sorted(vuln_categories)) + (" (deep)" if vuln_deep else ""))
+        if args.param:
+            print(Fore.CYAN + f" Parameter: {args.param}")
+        res = run_checks(urls, vuln_file, categories=vuln_categories, deep=vuln_deep,
+                         param=args.param, concurrency=4,
+                         on_progress=lambda i, n, u: print(Fore.CYAN + f"   [{i}/{n}] {u}"))
+        findings = write_findings(findings_file, None, vuln_file)
+        print(Fore.GREEN + f"\n{res['hits']} candidates -> {vuln_file}")
+        for name, n in sorted(res["counts"].items()):
+            print(Fore.MAGENTA + f"   {name}: {n}")
+        for line in findings[:30]:
+            print(Fore.WHITE + "  " + line)
+        if not findings:
+            print(Fore.YELLOW + " No candidates from the selected probes.")
+        sys.exit(0)
+
     if not raw_target:
         try:
-            raw_target, steps, args.profile = interactive_menu()
+            raw_target, steps, args.profile, vuln_categories, vuln_deep = interactive_menu()
         except (KeyboardInterrupt, EOFError):
             print("\n" + Fore.YELLOW + " Cancelled")
             sys.exit(0)
+    if args.vuln or args.deep:
+        steps = (steps or {1, 2, 3, 4, 5}) | {7}
     args.target = normalize_target(raw_target)
 
     
@@ -211,7 +258,7 @@ def main():
         logging.info("Starting reconnaissance process...")
         run_recon(args.target, output_dir, secretfinder_script, nuclei_templates, args.concurrency,
                   args.with_nuclei, not args.no_osint, not args.no_katana,
-                  args.profile, args.resume, steps)
+                  args.profile, args.resume, steps, vuln_categories, vuln_deep)
         logging.info("Reconnaissance process completed.")
 
     except KeyboardInterrupt:

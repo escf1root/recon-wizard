@@ -84,10 +84,177 @@ def test_state_resume():
 def test_parse_steps():
     from recon_wizard.menu import parse_steps
     assert parse_steps("1 2 3") == {1, 2, 3} and parse_steps("1,3,5") == {1, 3, 5}
-    assert parse_steps("2-4") == {2, 3, 4} and parse_steps("") == {1, 2, 3, 4, 5}
-    assert parse_steps("all") == {1, 2, 3, 4, 5} and parse_steps("6") == {6}
-    for bad in ("0", "7", "a b", "4-2", "1;2", "12"):
+    assert parse_steps("2-4") == {2, 3, 4} and parse_steps("") == {1, 2, 3, 4, 5, 6, 7}
+    assert parse_steps("all") == {1, 2, 3, 4, 5, 6, 7} and parse_steps("6") == {6}
+    for bad in ("0", "8", "a b", "4-2", "1;2", "12"):
         assert parse_steps(bad) is None, bad
+
+
+def test_variants_and_findings():
+    from recon_wizard.menu import parse_variants
+    all_cats = {"xss", "html_injection", "ssrf", "rce", "graphql", "sqli", "ssti",
+                "lfi", "open_redirect", "cors", "crlf", "oauth", "deserialization"}
+    assert parse_variants("") == (all_cats, False)
+    assert parse_variants("deep") == (all_cats, True)
+    assert parse_variants("1,3") == ({"xss", "ssrf"}, False)
+    assert parse_variants("xss sqli") == ({"xss", "sqli"}, False)
+    assert parse_variants("1,13") == ({"xss", "deserialization"}, False)
+    assert parse_variants("1 3 deep") == ({"xss", "ssrf"}, True)
+    assert parse_variants("xss deep") == ({"xss"}, True)
+    assert parse_variants("all deep") == (all_cats, True)
+    for bad in ("0", "14", "foo", "1,14"):
+        assert parse_variants(bad) is None, bad
+    from recon_wizard.vuln_checks import write_findings
+    d = tempfile.mkdtemp()
+    nuc, vuln, out = (os.path.join(d, n) for n in ("n.txt", "v.txt", "f.txt"))
+    with open(nuc, "w") as f:
+        f.write("[cve-2024-1] [http] [high] https://a.example.com/x\n")
+    with open(vuln, "w") as f:
+        f.write("# header\n[xss] https://a.example.com/y?id=1 | reflected\n")
+    lines = write_findings(out, nuc, vuln)
+    assert len(lines) == 2 and lines[0].startswith("[nuclei]") and lines[1].startswith("[probe]")
+
+
+def test_vuln_helpers():
+    from recon_wizard.vuln_checks import (
+        classify_targets, inject, in_scope, urls_with_params, write_playbook,
+    )
+    assert in_scope("a.example.com", "example.com")
+    assert not in_scope("example.com.evil.com", "example.com")
+    assert inject("https://x.com/a?b=1&c=2", "p q") == "https://x.com/a?b=p%20q&c=2"
+    assert inject("https://x.com/a?b=1&c=2", "z", "c") == "https://x.com/a?b=1&c=z"
+    assert inject("https://x.com/a?b=1", "z", "missing") is None
+    assert inject("https://x.com/a", "x") is None
+    d = tempfile.mkdtemp()
+    src = os.path.join(d, "u.txt")
+    with open(src, "w") as f:
+        f.write("https://a.example.com/x?id=1\nhttps://a.example.com/x?id=1\n"
+                "https://a.example.com/logo.png?id=1\nhttps://evil.com/x?id=1\n"
+                "https://a.example.com/plain\n")
+    got = urls_with_params(src, "example.com")
+    assert got == ["https://a.example.com/x?id=1"], got
+    with open(src, "a") as f:
+        f.write("https://a.example.com/api/order?id=7\n"
+                "https://a.example.com/coupon/redeem?code=1\n"
+                "https://a.example.com/upload/avatar\n"
+                "https://a.example.com/t?token=rO0ABXNyABCDEF\n")
+    groups = classify_targets(src, "example.com")
+    assert "https://a.example.com/x?id=1" in groups["idor"]
+    assert "https://a.example.com/coupon/redeem?code=1" in groups["race_condition"]
+    assert "https://a.example.com/upload/avatar" in groups["upload"]
+    assert "https://a.example.com/t?token=rO0ABXNyABCDEF" in groups["deserialization"]
+    with open(src, "a") as f:
+        f.write("https://a.example.com/view?file=1\n"
+                "https://a.example.com/fetch?url=http://x\n"
+                "https://a.example.com/ping?host=1\n"
+                "https://a.example.com/graphql?query=x\n")
+    groups = classify_targets(src, "example.com")
+    assert "https://a.example.com/view?file=1" in groups["lfi"]
+    assert "https://a.example.com/fetch?url=http://x" in groups["ssrf"]
+    assert "https://a.example.com/ping?host=1" in groups["rce"]
+    assert "https://a.example.com/graphql?query=x" in groups["graphql"]
+    play = os.path.join(d, "oneliners.txt")
+    write_playbook(play, got, "example.com")
+    text = open(play, encoding="utf-8").read()
+    assert "sqlmap -m vuln_urls.txt" in text and "0xPugal/One-Liners" in text
+
+
+def test_payload_corpus():
+    from recon_wizard.payload_corpus import load, sample, stats
+    st = stats()
+    assert st["xss"] > 100 and st["redirect"] > 50 and st["lfi"] > 50, st
+    assert any("script" in p.lower() or "alert" in p.lower() for p in load("xss")[:20])
+    assert any("passwd" in p for p in load("lfi"))
+    assert any("google.com" in p for p in load("redirect"))
+    assert len(sample("xss", "https://a/x?q=1", 10)) == 10
+    assert sample("xss", "https://a/x?q=1", 10) == sample("xss", "https://a/x?q=1", 10)
+    assert sample("xss", "https://a/x?q=1", 10) != sample("xss", "https://b/y?q=2", 10)
+
+
+def test_penlist_optional_corpus():
+    from recon_wizard import payload_corpus as pc
+    d = tempfile.mkdtemp()
+    xss_dir = os.path.join(d, "05_Cross_Site_Scripting(XSS)_Vulnerability_Material")
+    os.makedirs(xss_dir)
+    with open(os.path.join(xss_dir, "XSS-Payload-Level-1.txt"), "w") as f:
+        f.write("<script>alert(1)</script>\n<script>alert(2)</script>\n")
+    old = os.environ.get("RECONWIZARD_PENLIST_DIR")
+    os.environ["RECONWIZARD_PENLIST_DIR"] = d
+    try:
+        pc._CACHE.pop("penlist:xss_pen", None)
+        assert pc.load_penlist("xss_pen") == ("<script>alert(1)</script>",
+                                              "<script>alert(2)</script>")
+        assert len(pc.sample_penlist("xss_pen", "k", 5)) == 2
+        assert pc.stats_penlist()["xss_pen"] == 2
+        assert pc.load_penlist("nope") == ()
+    finally:
+        if old is None:
+            os.environ.pop("RECONWIZARD_PENLIST_DIR", None)
+        else:
+            os.environ["RECONWIZARD_PENLIST_DIR"] = old
+        pc._CACHE.pop("penlist:xss_pen", None)
+
+
+def test_vuln_probes_end_to_end():
+    import threading
+    from http.server import BaseHTTPRequestHandler, HTTPServer
+    from urllib.parse import parse_qs, urlsplit
+    from recon_wizard.vuln_checks import check_url
+
+    class H(BaseHTTPRequestHandler):
+        def log_message(self, *a):
+            pass
+
+        def do_GET(self):
+            parts = urlsplit(self.path)
+            q = parse_qs(parts.query, keep_blank_values=True)
+            status, headers, body = 200, {}, b"ok"
+            if parts.path == "/redir" and "next" in q:
+                status, headers = 302, {"Location": q["next"][0]}
+            elif parts.path == "/oauth" and "redirect_uri" in q:
+                status, headers = 302, {"Location": q["redirect_uri"][0]}
+            elif parts.path == "/reflect":
+                body = self.path.encode()
+            elif parts.path == "/html":
+                from urllib.parse import unquote
+                body = unquote(self.path).encode()
+            elif parts.path == "/sqli":
+                body = b"You have an error in your SQL syntax"
+            elif parts.path == "/ssti" and "1337" in q.get("q", [""])[0]:
+                body = b"9359"
+            elif parts.path == "/lfi" and "etc/passwd" in q.get("file", [""])[0]:
+                body = b"root:x:0:0:root:/root:/bin/bash"
+            elif parts.path == "/crlf" and "X-Rw-Canary" in q.get("a", [""])[0]:
+                headers["X-Rw-Canary"] = "1"
+            if parts.path == "/cors" and self.headers.get("Origin"):
+                headers["Access-Control-Allow-Origin"] = self.headers["Origin"]
+            self.send_response(status)
+            for key, value in headers.items():
+                self.send_header(key, value)
+            self.send_header("Content-Length", str(len(body)))
+            self.end_headers()
+            self.wfile.write(body)
+
+    srv = HTTPServer(("127.0.0.1", 0), H)
+    threading.Thread(target=srv.serve_forever, daemon=True).start()
+    base = "http://127.0.0.1:%d" % srv.server_port
+    try:
+        cats = lambda url: {c for c, _ in check_url(url)}
+        assert "open_redirect" in cats(base + "/redir?next=x")
+        assert "xss" in cats(base + "/reflect?q=x")
+        assert "html_injection" in cats(base + "/html?q=x")
+        assert "cors" in cats(base + "/cors?q=x")
+        assert "sqli" in cats(base + "/sqli?q=x")
+        assert "ssti" in cats(base + "/ssti?q=x")
+        assert "lfi" in cats(base + "/lfi?file=x")
+        assert "oauth" in cats(base + "/oauth?redirect_uri=x")
+        assert "deserialization" in cats(base + "/serial?token=rO0ABXNyABCDEF")
+        assert "crlf" in cats(base + "/crlf?a=x")
+        assert cats(base + "/plain?q=x") == set()
+        assert check_url(base + "/plain?q=x", {"xss"}) == []
+        assert check_url(base + "/plain?q=x", {"cors"}, deep=True) == []
+    finally:
+        srv.shutdown()
 
 
 if __name__ == "__main__":

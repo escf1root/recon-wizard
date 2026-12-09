@@ -1,0 +1,22 @@
+;id
+|id
+||id
+&id
+&&id
+$(id)
+`id`
+%0aid
+%0d%0aid
+;whoami
+|whoami
+;sleep 5
+|sleep 5
+`sleep 5`
+$(sleep 5)
+;ping -c 1 CANARY
+|ping -n 1 CANARY
+& whoami
+| whoami
+%0a whoami
+';id;'
+";id;"

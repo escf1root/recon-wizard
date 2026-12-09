@@ -38,6 +38,22 @@
 - **Sensitive Data Detection**: Identifies potentially sensitive files and endpoints
 - **JavaScript Analysis**: Extracts and analyzes JavaScript files for hidden endpoints and secrets
 - **Vulnerability Scanning**: Performs targeted vulnerability scanning with `nuclei`
+- **Vulnerability Checks**: Pick variants (XSS, SQLi, SSTI, LFI, open redirect, CORS, CRLF, OAuth, deserialization) or `all`/`deep`, then get safe probe results plus a `oneliners.txt` playbook. Nuclei hits and probe candidates merge into `findings.txt`
+- **Direct URL Test**: `--test-url` checks a single link/parameter without rerunning recon
+- **Manual Targets**: Parameterized URLs grouped for IDOR, LFI, SSRF, command injection, GraphQL, race, upload, and serialized-data review
+### 🧪 Payload Corpus
+`recon_wizard/payloads/` is a curated subset of [coffinxp/loxs](https://github.com/coffinxp/loxs) (BSD-3, see `ATTRIBUTION.md`). Deep mode rotates XSS, XSS polyglot, open-redirect and LFI payloads per URL. Time-based SQLi payloads are excluded so probes stay non-destructive.
+Load the full corpus at runtime:
+```bash
+git clone --depth 1 https://github.com/coffinxp/loxs.git ~/loxs
+export RECONWIZARD_LOXS_DIR=~/loxs/payloads
+```
+Optional [AlbusSec/Penetration-List](https://github.com/AlbusSec/Penetration-List) payloads are not bundled because its repository declares no license. After reviewing its terms, point the loader at a local clone:
+```bash
+git clone --depth 1 https://github.com/AlbusSec/Penetration-List.git ~/Penetration-List
+export RECONWIZARD_PENLIST_DIR=~/Penetration-List
+```
+Deep mode then samples its XSS, redirect, and LFI lists. Manual-only payload references and instructions live in `recon_wizard/payloads/manual/MANUAL.md`; scanner does not auto-send SSRF, command injection, blind-XSS, or Log4Shell payloads.
 - **Secret Hunting**: Integrates with `SecretFinder` to detect API keys, tokens, and credentials
 
 ### Purpose
@@ -69,7 +85,7 @@ This script is **designed and tested to work with specific versions** of Go-base
 ### System Requirements
 
 - Linux (tested on Kali Linux)
-- Python 3.7++
+- Python 3.9+ (recommended; code uses modern standard-library/runtime features)
 - Go ( Version go1.24.4 linux/amd64 )
 
 ### Tool Dependencies
@@ -102,6 +118,24 @@ source .venv/bin/activate
 pip install -r requirements.txt
 ```
 
+### Kali Linux quick check
+
+After the required Go tools are installed and available on `PATH`, verify the checkout without scanning a public target:
+
+```bash
+python3 -m compileall -q main.py recon_wizard tests
+python3 tests/test_core.py
+python3 main.py --help
+```
+
+To check a URL directly, use only an authorized target. `--test-url` skips the recon toolchain; it still sends HTTP requests to the specified host:
+
+```bash
+python3 main.py --test-url 'https://AUTHORIZED-TARGET/path?id=1' --vuln xss,sqli --param id --output-dir ./results
+```
+
+For full recon, install the required tools listed below. Do not copy a Windows `.venv`, generated results, or Windows absolute paths to Kali; clone/export the source and install dependencies in Kali.
+
 ### 🧩 Installing Required Tools
 
 ```bash
@@ -129,7 +163,7 @@ go install github.com/projectdiscovery/nuclei/v3/cmd/nuclei@latest
 Automated Reconnaissance Tool
 
 Usage:
-  python3 main.py                        (interactive menu: pick link + steps 1-6)
+  python3 main.py                        (interactive menu: pick link + steps 1-7)
   python3 main.py <link> [OPTIONS]   (e.g. https://example.com or example.com)
 
 Options:
@@ -140,7 +174,11 @@ Options:
                                 If not provided, default Nuclei templates are used.
   -c, --concurrency N           Parallel workers for JS analysis (default: 20)
   -p, --profile P               fast | balanced (default) | deep
-  --steps LIST                  Run only chosen steps, e.g. 1,2,3 (1-6)
+  --steps LIST                  Run only chosen steps, e.g. 1,2,3 (1-7; 7 = vuln checks)
+  --vuln LIST                   Vuln variants: xss,html_injection,ssrf,rce,graphql,sqli,ssti,lfi,open_redirect,cors,crlf,oauth,deserialization | all | deep
+  --test-url URL                Test a URL directly, skips recon (comma-separated)
+  --param NAME                  Only inject into this query parameter
+  --deep                        Use extended payload corpus (xss, redirect, lfi)
   --resume                      Skip stages already finished (state.json)
   --with-nuclei                 Run Nuclei without prompt (implied by -nt)
   --no-osint                    Skip passive OSINT subdomain APIs

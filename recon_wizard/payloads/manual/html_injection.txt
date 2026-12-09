@@ -1,0 +1,9 @@
+<h1>MARKER</h1>
+<h2>MARKER</h2>
+<marquee>MARKER</marquee>
+<details open>MARKER</details>
+<svg>MARKER</svg>
+<a href="https://CANARY/">MARKER</a>
+<iframe src="https://CANARY/"></iframe>
+<img src="https://CANARY/x.png">
+<style>body{background:url(https://CANARY/)}</style>

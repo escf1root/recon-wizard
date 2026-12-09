@@ -18,6 +18,7 @@ along with this program. If not, see <https://opensource.org/licenses/MIT >.
 import os
 import subprocess
 import shutil
+import sys
 import threading
 from colorama import Fore, Style
 
@@ -26,6 +27,10 @@ from recon_wizard.classifier import classify_file, priority_hosts
 from recon_wizard.osint_subs import collect
 from recon_wizard.state import State
 from recon_wizard.js_analyzer import analyze
+from recon_wizard.vuln_checks import (
+    PROBES, classify_targets, run_checks, urls_with_params, write_findings,
+    write_playbook, write_targets,
+)
 
 
 def get_httpx_path():
@@ -100,7 +105,7 @@ def run_command(args, step_name, output_file=None, stdin_file=None, tee_file=Non
     return ok
 
 
-STEP_OF = {"subdomains": 1, "httpx": 2, "wayback": 3, "katana": 3, "uro": 4, "classify": 5, "js": 5}
+STEP_OF = {"subdomains": 1, "httpx": 2, "wayback": 3, "katana": 3, "uro": 4, "classify": 5, "js": 5, "vuln": 7}
 KATANA_EXCLUDE = "woff,woff2,ttf,eot,css,png,jpg,jpeg,gif,svg,ico"
 
 
@@ -128,7 +133,7 @@ PROFILES = {
 
 def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurrency=20,
               with_nuclei=False, osint=True, use_katana=True, profile="balanced", resume=False,
-              steps=None):
+              steps=None, vuln_categories=None, vuln_deep=False):
     if steps is None:
         steps = {1, 2, 3, 4, 5} | ({6} if with_nuclei or nuclei_templates else set())
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
@@ -260,6 +265,50 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     else:
         print(Fore.YELLOW + " Skipped Nuclei (select step 6, --with-nuclei or -nt)")
 
+    vuln_file, playbook_file = p("vuln_candidates.txt"), p("oneliners.txt")
+    if stage("vuln"):
+        cats = vuln_categories or {name for name, _ in PROBES}
+        print(f"\n{Fore.YELLOW} 8/8 Vulnerability checks - safe probes + playbook")
+        print(Fore.YELLOW + "─" * 70)
+        print(Fore.CYAN + f" Variants: {', '.join(sorted(cats))}" + (" (deep)" if vuln_deep else ""))
+        targets = classify_targets(filter_urls_file, target)
+        n_targets = write_targets(p("vuln_targets.txt"), targets)
+        if n_targets:
+            print(Fore.GREEN + " Manual targets -> vuln_targets.txt: "
+                  + ", ".join(f"{k}={len(set(v))}" for k, v in targets.items() if v))
+        vuln_urls = urls_with_params(filter_urls_file, target, limit=400 if vuln_deep else 150)
+        if not vuln_urls:
+            print(Fore.YELLOW + " No in-scope URLs with parameters, skipping.")
+        else:
+            write_playbook(playbook_file, vuln_urls, target)
+            print(Fore.GREEN + f" Playbook: oneliners.txt + vuln_urls.txt ({len(vuln_urls)} URLs)")
+            run_probes = True
+            if sys.stdin.isatty():
+                answer = input(Fore.YELLOW + f" Send probes to {len(vuln_urls)} URLs? [y/N]: ")
+                run_probes = answer.strip().lower().startswith("y")
+            if run_probes:
+                res = run_checks(vuln_urls, vuln_file, categories=cats, deep=vuln_deep,
+                                  concurrency=8,
+                                  on_progress=lambda i, n, u: print(Fore.CYAN + f"   [{i}/{n}] {u}"))
+                print(Fore.GREEN + f"\n{res['hits']} candidates -> vuln_candidates.txt")
+                for name, n in sorted(res["counts"].items()):
+                    print(Fore.MAGENTA + f"   {name}: {n}")
+            else:
+                print(Fore.YELLOW + " Probes skipped, playbook only.")
+            state.done("vuln")
+
+    findings_file = p("findings.txt")
+    findings = []
+    if (6 in steps and nuclei_output) or (7 in steps and os.path.exists(vuln_file)):
+        findings = write_findings(findings_file, nuclei_output, vuln_file)
+    if findings:
+        print(f"\n{Fore.RED}{Style.BRIGHT} FINDINGS ({len(findings)})")
+        print(Fore.RED + "─" * 70)
+        for line in findings[:20]:
+            print(Fore.WHITE + "  " + line)
+        if len(findings) > 20:
+            print(Fore.CYAN + f"  ... {len(findings) - 20} more in findings.txt")
+
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
     print(Fore.GREEN + Style.BRIGHT + "   RECONNAISSANCE COMPLETED")
     print(Fore.GREEN + Style.BRIGHT + "=" * 70)
@@ -267,7 +316,8 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
     print("\n" + Fore.CYAN + "Generated files:")
 
     files = ["subdomain.txt", "priority_hosts.txt", "aktif_sub.txt", "urls.txt", "filter_urls.txt",
-             "info.txt", "js.txt", "secret.txt", "js_endpoints.txt"]
+             "info.txt", "js.txt", "secret.txt", "js_endpoints.txt",
+             "oneliners.txt", "vuln_urls.txt", "vuln_candidates.txt", "vuln_targets.txt", "findings.txt"]
     if nuclei_output:
         files.append(os.path.basename(nuclei_output))
     for f in files:
@@ -277,6 +327,6 @@ def run_recon(target, output_dir, secretfinder_script, nuclei_templates, concurr
             print(f"   {Fore.RED}{f} (File not created)")
 
     print("\n" + Fore.GREEN + Style.BRIGHT + "=" * 70)
-    print(Fore.YELLOW + "Review the files above to identify potential vulnerabilities")
+    print(Fore.YELLOW + "Next: open findings.txt, verify, then run oneliners.txt for deeper tests")
     print(Fore.CYAN + "Happy bug hunting!")
     print(Fore.GREEN + Style.BRIGHT + "=" * 70)
